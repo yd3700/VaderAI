@@ -22,7 +22,9 @@ desktop = ["pywebview>=6.0,<7", "mcp>=1.20,<2", "openpyxl>=3.1", "cryptography>=
 claude = ["anthropic>=0.49.0"]
 gemini = ["google-genai>=1.0.0"]
 # 룬별 묶음. 없이 설치해도 코어는 돌고 그 룬만 로드에 실패한다.
-eonm = ["pywinauto>=0.6.9", "thefuzz[speedup]>=0.22.0", "pillow>=10"]
+# comtypes 판 고정 (2026-11-28): 1.5.0(2026-11-09) 으로 빌드한 설치본이 Windows 10 PC 에서 pywinauto UIA 로 창에 붙을 때
+# 접근 위반으로 일꾼째 죽었다(진단판 native 기록: uia_element_info → driver.login). 그 전 로컬 빌드의 1.4.16 으로 되돌린다.
+eonm = ["pywinauto>=0.6.9", "comtypes==1.4.16", "thefuzz[speedup]>=0.22.0", "pillow>=10"]
 supply = ["pandas>=2.0", "openpyxl>=3.1", "xlrd>=2.0"]
 # 룬 제작 MCP 서버 (Claude Code 에서 룬을 만든다). 시험의 엑셀 비교에 openpyxl.
 workshop = ["mcp>=1.20,<2", "openpyxl>=3.1"]

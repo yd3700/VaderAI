@@ -143,9 +143,9 @@ async fn call(
 fn main() {
     // 설치·업데이트·제거 때 Velopack 이 부른다 — 여기서 끝날 수 있다. 켤 때 캐시를 저절로 적용하지 않는다(서명 검증을 거친 것만)
     velopack::VelopackApp::build().set_auto_apply_on_startup(false).run();
-    if relaunched_as_admin() {
-        return;
-    }
+    // 관리자 권한으로 다시 띄우지 않는다 (2026-11-29 마스터 결정, 10-28 결정을 바꿈) — UAC 가 켜진 PC 에서 관리자 창은
+    // 탐색기(보통 권한)의 끌어 놓기를 Windows 가 막는다(진단판: shell drag_enter 없음). 이온엠은 asInvoker 라
+    // VaderAI 가 띄운 이온엠은 같은 권한으로 뜬다. 이미 관리자로 떠 있는 이온엠은 룬이 알아보고 안내한다.
     unsafe {
         let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(AUMID));
     }
@@ -519,31 +519,6 @@ fn title_bar(window: &WebviewWindow) {
             let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(attr), &value as *const i32 as _, 4);
         }
     }
-}
-
-/// 설치본은 관리자 권한으로 돈다 (마스터 결정 2026-10-28) — 관리자로 뜬 이온엠에 클릭·키를 보내려면.
-/// 일꾼은 이 프로세스의 자식이라 권한을 물려받는다. '아니요' 면 켜지 않는다.
-fn relaunched_as_admin() -> bool {
-    use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let exe = std::env::current_exe().unwrap_or_default();
-    let installed = exe.parent().and_then(|d| d.parent()).map(|d| d.join("Update.exe").exists()).unwrap_or(false);
-    if !installed || unsafe { IsUserAnAdmin() }.as_bool() {
-        return false;
-    }
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    unsafe {
-        ShellExecuteW(
-            None,
-            &HSTRING::from("runas"),
-            &HSTRING::from(exe.as_os_str()),
-            &HSTRING::from(args.join(" ")),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
-    true
 }
 
 /// 진단판 (2026-11-28) — 이 PC 의 `%USERPROFILE%\.vaderai\crash\shell_events.txt` 에 한 줄. 업무 내용·경로는 쓰지 않는다.

@@ -57,8 +57,7 @@ def main(argv=None) -> None:
         sys.argv = [argv[1], *argv[2:]]
         runpy.run_module(argv[1], run_name='__main__', alter_sys=True)
         return
-    if config.FROZEN and _relaunched_as_admin(argv):
-        return
+    # 관리자 권한으로 다시 띄우지 않는다 — 모든 데스크톱 진입점(Rust 셸·이 실행 파일) 같은 정책 (2026-11-29 마스터 결정, codex1 uia-uac 회신 1)
 
     parser = argparse.ArgumentParser(description='VaderAI 데스크톱')
     mode = parser.add_mutually_exclusive_group()
@@ -75,21 +74,6 @@ def main(argv=None) -> None:
         # 예전 관리 화면에는 로그인·잠금이 없다 — 계정 작업공간을 우회하는 길이 되므로 닫는다 (2단계 codex1).
         # ponytail: 되살리려면 이 화면에도 같은 로그인·PIN 문을 붙인다.
         parser.exit(1, '예전 관리 화면은 더 이상 쓰지 않습니다. VaderAI 를 그냥 실행해 로그인하세요.\n')
-
-
-def _relaunched_as_admin(argv) -> bool:
-    """설치본은 관리자 권한으로 돈다 — Windows 확인 창(UAC)을 띄우고 승인되면 그쪽이 이어 켠다 (마스터 결정 2026-10-28).
-
-    관리자로 뜬 프로그램(이온엠 등)에는 일반 권한 프로그램이 클릭·키를 보낼 수 없다.
-    Velopack 의 설치·업데이트 호출은 위 `velopack.App().run()` 에서 먼저 끝나므로 여기까지 오지 않는다.
-    확인 창에서 '아니요'를 누르면 켜지 않는다. 이미 관리자면 그대로 켠다.
-    """
-    import ctypes
-    import subprocess
-    if ctypes.windll.shell32.IsUserAnAdmin():
-        return False
-    ctypes.windll.shell32.ShellExecuteW(None, 'runas', sys.executable, subprocess.list2cmdline(argv), None, 1)
-    return True
 
 
 if __name__ == "__main__":
