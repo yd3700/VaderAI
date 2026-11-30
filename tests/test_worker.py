@@ -443,3 +443,24 @@ def test_the_process_stdin_is_nul_so_dll_loads_do_not_wait_on_the_pipe():
             "print(k.GetFileType(ctypes.c_void_p(k.GetStdHandle(-10))))")
     r = subprocess.run([sys.executable, '-c', code], stdin=subprocess.PIPE, capture_output=True, text=True, timeout=60)
     assert r.stdout.strip() == '2', r.stderr   # FILE_TYPE_CHAR(NUL) — 파이프(3)가 아니다
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="COM 아파트는 Windows 개념이다")
+def test_the_worker_keeps_the_main_thread_in_the_com_mta_for_its_whole_life():
+    """짧게 사는 호출 스레드가 처음 COM 에 들어갔다 나가면 MTA 가 비어 UIA 객체가 끊긴다(Windows 10 에서 일꾼 접근 위반,
+    2026-11-30). 일꾼은 시작하자마자 주 스레드를 MTA 에 둔다 — 새 프로세스에서 확인한다."""
+    import subprocess
+    import sys as _sys
+    pytest.importorskip("comtypes")      # 화면 룬 묶음이 없는 설치에서는 할 일이 없다
+    code = (
+        "import ctypes, sys\n"
+        "from vader.desktop import worker\n"
+        "worker._keep_com_alive()\n"
+        "t, q = ctypes.c_int(), ctypes.c_int()\n"
+        "hr = ctypes.windll.ole32.CoGetApartmentType(ctypes.byref(t), ctypes.byref(q))\n"
+        "print(hr, sys.coinit_flags, t.value, q.value)\n"
+    )
+    done = subprocess.run([_sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    # S_OK, coinit 0, APTTYPE_MTA(1), APTTYPEQUALIFIER_NONE(0) — 암묵 MTA(qualifier 1)가 아니라 **명시적으로** 들어가 있다
+    assert done.stdout.split() == ["0", "0", "1", "0"], done.stdout

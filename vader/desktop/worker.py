@@ -289,7 +289,26 @@ def _std_in_to_nul():
         ctypes.windll.kernel32.SetStdHandle(-10, msvcrt.get_osfhandle(0))   # STD_INPUT_HANDLE
 
 
+def _keep_com_alive() -> None:
+    """주 스레드를 COM 다중 스레드 아파트(MTA)에 **평생** 둔다 — 화면을 쓰는 룬(pywinauto UIA)의 객체가 끝까지 살아 있게.
+
+    화면 호출은 짧게 사는 스레드마다 돈다. 룬(pywinauto·comtypes)이 그런 스레드에서 처음 import 되면 그 스레드만
+    COM 에 들어갔다가 끝나며 나가고, MTA 가 비면 UIA 객체가 끊긴다(0x80010108) — Windows 10 PC 에서 다음 UIA 호출이
+    접근 위반으로 일꾼째 죽었다(진단판 2026-11-30, recorder._bring_forward). Rust 전환(2026-11-12) 전에는
+    `vader/__main__.py` 가 주 스레드에서 이 값을 정했고, 일꾼 입구에는 빠져 있었다.
+    0 = COINIT_MULTITHREADED (pywinauto 기본값과 같다). comtypes 가 없는 설치면 할 일이 없다.
+    """
+    import warnings
+    sys.coinit_flags = 0
+    warnings.filterwarnings("ignore", message="Apply externally defined coinit_flags.*", category=UserWarning, module="pywinauto")
+    try:
+        import comtypes  # noqa: F401 — import 가 이 스레드에서 CoInitializeEx(MTA) 한다
+    except ImportError:
+        pass
+
+
 def main():
+    _keep_com_alive()             # 다른 무엇보다 먼저 — comtypes 는 처음 import 될 때 한 번만 이 값을 본다
     out = os.fdopen(os.dup(1), 'w', encoding='utf-8', newline='\n')
     os.dup2(2, 1)                 # 남은 fd 1 쓰기(자식 프로세스 포함)는 stderr 로 — 줄 규약을 깨지 않게. import 보다 먼저
     inp = os.fdopen(os.dup(0), 'rb')
