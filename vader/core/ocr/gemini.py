@@ -15,6 +15,9 @@ from vader.core.ocr.base import OcrProviderUnavailable, OcrSchemaError
 #: 성공에 253초 걸린 적이 있어 그보다 넉넉히 둔다.
 # ponytail: 고정값. 쪽 분할을 하면 묶음 크기에 맞춰 줄인다.
 REQUEST_TIMEOUT_MS = 300_000
+# JSON 모드(response_schema)는 v1beta 에만 있다. google-genai 3.x 는 기본을 v1 로 바꿨다 —
+# 0.1.48 묶음(3.6.1)에서 "JSON mode is not enabled for api version v1" (2026-12-01 다른 PC).
+API_VERSION = "v1beta"
 
 
 class GeminiProvider:
@@ -58,7 +61,7 @@ class GeminiProvider:
             if m.get("role") != "system"
         ]
 
-        client = genai.Client(api_key=config.api_key("gemini"), http_options={"timeout": REQUEST_TIMEOUT_MS})
+        client = genai.Client(api_key=config.api_key("gemini"), http_options={"timeout": REQUEST_TIMEOUT_MS, "api_version": API_VERSION})
         response = client.models.generate_content(
             model=self.model(),
             contents=contents,
@@ -79,7 +82,7 @@ class GeminiProvider:
                 "Gemini OCR에는 선택적 패키지 'google-genai'가 필요합니다"
             )
 
-        client = genai.Client(api_key=config.api_key("gemini"), http_options={"timeout": REQUEST_TIMEOUT_MS})
+        client = genai.Client(api_key=config.api_key("gemini"), http_options={"timeout": REQUEST_TIMEOUT_MS, "api_version": API_VERSION})
         uploaded = self._upload_file(client, Path(path))
         try:
             response = client.models.generate_content(
@@ -110,7 +113,7 @@ class GeminiProvider:
                 "Gemini 추론에는 선택적 패키지 'google-genai'가 필요합니다"
             )
 
-        client = genai.Client(api_key=config.api_key("gemini"), http_options={"timeout": REQUEST_TIMEOUT_MS})
+        client = genai.Client(api_key=config.api_key("gemini"), http_options={"timeout": REQUEST_TIMEOUT_MS, "api_version": API_VERSION})
         model = self.model()
 
         if schema is str:

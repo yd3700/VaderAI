@@ -286,7 +286,7 @@ def test_gemini_uploads_ascii_temp_and_passes_prompt_and_schema(
             return SimpleNamespace(parsed={"ok": True}, text="")
 
     client = SimpleNamespace(files=Files(), models=Models())
-    genai = SimpleNamespace(Client=lambda **kwargs: client)
+    genai = SimpleNamespace(Client=lambda **kwargs: calls.update(client=kwargs) or client)
     monkeypatch.setattr(
         "vader.core.ocr.gemini._import_genai",
         lambda: genai,
@@ -310,6 +310,8 @@ def test_gemini_uploads_ascii_temp_and_passes_prompt_and_schema(
     assert calls["generate"]["model"] == "contract-model"
     assert calls["generate"]["config"]["response_schema"] is dict
     assert calls["deleted"] == "uploaded-file"
+    # JSON 모드는 v1beta 에만 — google-genai 3.x 의 기본 v1 은 400 (2026-12-01)
+    assert calls["client"]["http_options"]["api_version"] == "v1beta"
 
 
 def test_claude_is_unavailable_without_optional_package(monkeypatch):
