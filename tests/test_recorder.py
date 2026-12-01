@@ -1655,5 +1655,79 @@ def test_a_missed_capture_goes_to_the_journal_without_its_message(monkeypatch):
     from vader.core import journal
     got = []
     monkeypatch.setattr(journal, "record", got.append)
-    recorder._missed("클릭", OSError("화면 글자"))
+    recorder._note("녹화가 클릭 하나를 놓쳤습니다", OSError("화면 글자"))
     assert got[0].level == "warning" and got[0].fields == {"error": "OSError"} and "화면 글자" not in str(got[0])
+
+
+SECRETS = ("TEST환자", "TEST사용자", "TEST_PRIVATE_KEY_TEXT", "row_TEST_PRIVATE_ID", "TEST종류")
+
+
+@pytest.mark.parametrize("finds", [[], [(("auto_id", "row_TEST_PRIVATE_ID"),)]])
+def test_the_replay_journal_keeps_no_screen_text(finds):
+    """일지는 마스터가 대화창에 붙여 넣는다 — 창 제목(사람 이름)·컨트롤 이름·automation_id(표의 행)·예외 본문이 실리면
+    안 된다. 어느 단계인지는 검증된 종류·id 유무·찾은 방법으로 남는다."""
+    step = _step(name="TEST환자", window_title="TEST사용자 [] TEST병원", automation_id="row_TEST_PRIVATE_ID")
+    said = []
+    recorder.replay(step, _Window(finds=finds), log=lambda level, message, **fields: said.append((message, fields)))
+    assert said and "MenuItem (id 있음)" in str(said)
+    assert not any(word in str(said) for word in SECRETS), said
+
+
+def test_a_saved_recording_with_odd_fields_leaks_nothing_to_the_journal(isolated_settings, tmp_path, monkeypatch):
+    """파일에서 읽은 녹화는 무엇이든 담을 수 있다 — keys·control_type 도 목록에 맞을 때만 그대로 싣는다 (codex1 P1·P2)."""
+    from vader.core import context as context_module
+
+    recorder.save("odd", [
+        _step(window_title="Form1 TEST사용자", name="", control_type="", keys="TEST_PRIVATE_KEY_TEXT"),
+        _step(name="TEST환자", control_type="TEST종류", automation_id="row_TEST_PRIVATE_ID"),
+    ])
+    window = _Window(finds=[(("auto_id", "row_TEST_PRIVATE_ID"),)])
+    monkeypatch.setattr(context_module, "_window_titled", lambda title: None if "Form1" in title else window)
+    monkeypatch.setattr(recorder, "_bring_forward", lambda window, log=None: None)
+    monkeypatch.setattr(recorder, "time", type("T", (), {"sleep": staticmethod(lambda s: None)}))
+    ctx = _ctx_for(tmp_path)
+    said = []
+    ctx.log = lambda level, message, **fields: said.append((level, message, fields))
+    assert ctx.replay("odd") is True
+    text = str(said)
+    assert "건너뛰었습니다" in text and "키 (이동 키 아님)" in text and "? (id 있음)" in text and "'step': 2" in text
+    assert recorder.Step(at="", window_title="", control_type="", name="", automation_id="", class_name="",
+                         keys="{UP 2}").trace() == "키 {UP 2}"
+    assert not any(word in text for word in SECRETS), said
+
+
+@pytest.mark.parametrize("keys, shown", [
+    ("{TAB}", "키 {TAB}"), ("{UP 2}", "키 {UP 2}"), ("%", "키 %"),
+    ("TAB 007", "키 (이동 키 아님)"), ("{TAB 000000007}", "키 (이동 키 아님)"), ("{TAB 0}", "키 (이동 키 아님)"),
+    ("{TAB 5000}", "키 (이동 키 아님)"), (["{TAB}"], "키 (이동 키 아님)"), ("{TAB ²}", "키 (이동 키 아님)"), ("{TAB " + "9" * 5000 + "}", "키 (이동 키 아님)"),
+])
+def test_only_keys_the_recorder_itself_writes_reach_the_journal(keys, shown):
+    """파일의 문자열을 그대로 싣지 않는다 — 녹화기가 만드는 표기와 정확히 같을 때만 (codex1 2차 P2)."""
+    assert _step(keys=keys).trace() == shown
+
+
+def test_a_click_that_worked_is_not_repeated_when_its_journal_line_fails():
+    """파일에서 읽은 이상한 종류(배열)로 기록 줄이 실패해도, 이미 누른 단계를 다시 누르지 않는다 (codex1 2차 P1)."""
+    window = _Window(finds=[(("auto_id", "btnTEST"),)])
+    step = _step(automation_id="btnTEST", control_type=["Button"])
+    assert step.trace() == "? (id 있음)"
+    assert recorder.replay(step, window, log=lambda *a, **f: None) is True
+    assert len(window.clicked) == 1
+
+
+def test_an_odd_repeat_count_in_a_skipped_step_does_not_stop_the_replay(isolated_settings, tmp_path, monkeypatch):
+    """`²` 는 isdigit 이지만 int() 가 못 읽는다 — 건너뛰는 단계의 기록이 재생을 멈추거나 원문을 내면 안 된다 (codex1 3차)."""
+    from vader.core import context as context_module
+
+    recorder.save("odd_count", [_step(window_title="Form1", name="", control_type="", keys="{TAB ²}"),
+                                _step(window_title="Form1", name="", control_type="", keys="{TAB " + "9" * 5000 + "}"),
+                                _step(automation_id="btnTEST")])
+    window = _Window(finds=[(("auto_id", "btnTEST"),)])
+    monkeypatch.setattr(context_module, "_window_titled", lambda title: None if "Form1" in title else window)
+    monkeypatch.setattr(recorder, "_bring_forward", lambda window, log=None: None)
+    monkeypatch.setattr(recorder, "time", type("T", (), {"sleep": staticmethod(lambda s: None)}))
+    ctx = _ctx_for(tmp_path)
+    said = []
+    ctx.log = lambda level, message, **fields: said.append((level, message, fields))
+    assert ctx.replay("odd_count") is True and len(window.clicked) == 1
+    assert "²" not in str(said)

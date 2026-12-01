@@ -89,6 +89,12 @@ NAV_KEYS = {
     **{0x70 + n: "{F%d}" % (n + 1) for n in range(12)},
 }
 
+#: UIA 컨트롤 종류 전부 — 일지에는 이 목록에 있는 값만 싣는다(Step.trace).
+UIA_TYPES = frozenset("""AppBar Button Calendar CheckBox ComboBox Custom DataGrid DataItem Document Edit Group Header
+    HeaderItem Hyperlink Image List ListItem Menu MenuBar MenuItem Pane ProgressBar RadioButton ScrollBar SemanticZoom
+    Separator Slider Spinner SplitButton StatusBar Tab TabItem Table Text Thumb TitleBar ToolBar ToolTip Tree TreeItem
+    Window""".split())
+
 #: 버튼 상태를 얼마나 자주 볼까(초). 후킹 대신 폴링을 쓴다 — 전역 훅은
 #: 메시지 루프가 필요하고, 그 루프가 tkinter 와 같은 스레드에서 엉킨다.
 #
@@ -139,6 +145,17 @@ class Step:
             return f"키 {self.keys}  ·  {where}"
         what = self.name or self.automation_id or "(이름 없음)"
         return f"{what}  ·  {self.control_type or '?'}  ·  {where}"
+
+    def trace(self) -> str:
+        """일지에 남길 한 줄. **원문은 하나도 안 싣는다** — 일지는 마스터가 대화창에 붙여 넣는다.
+        창 제목엔 사람 이름이, 컨트롤 이름·automation_id 엔 표의 행(환자)이 들어갈 수 있고, 파일에서 읽은
+        keys·control_type 은 무엇이든 될 수 있다. 정해진 목록에 맞는 것만 그대로, 나머지는 고정 문구."""
+        if self.keys:
+            base, count = _split_count(self.keys) if isinstance(self.keys, str) else ("", 0)
+            ok = base in NAV_KEYS.values() and 0 < count < 1000 and self.keys == _join_count(base, count)
+            return f"키 {_join_count(base, count)}" if ok else "키 (이동 키 아님)"   # 녹화기가 만드는 표기만
+        kind = self.control_type if isinstance(self.control_type, str) and self.control_type in UIA_TYPES else "?"
+        return f"{kind} (id {'있음' if self.automation_id else '없음'})"
 
     def findable(self) -> bool:
         """다음에도 찾을 수 있는 단서가 있나.
@@ -240,7 +257,7 @@ class Recorder:
                     self.capture(point.x, point.y)
                 except Exception as exc:
                     # 시연 중에 예외로 멈추면 사용자는 녹화가 도는 줄 안다. 놓친 것만 일지에 남긴다
-                    _missed("클릭", exc)
+                    _note("녹화가 클릭 하나를 놓쳤습니다", exc)
             pressed = down
 
             # **이동 키만 본다.** 글자 키는 이 목록에 없다 — 비밀번호를
@@ -252,17 +269,17 @@ class Recorder:
                     try:
                         self.capture_key(token)
                     except Exception as exc:
-                        _missed("키", exc)
+                        _note("녹화가 키 하나를 놓쳤습니다", exc)
                 elif not held:
                     keys_down.discard(code)
             time.sleep(POLL_SECONDS)
 
 
-def _missed(what: str, exc: Exception) -> None:
-    """녹화가 놓친 단계를 일지에 남긴다. **예외 종류만** — 메시지에 화면 글자가 섞일 수 있다."""
+def _note(message: str, exc: Exception) -> None:
+    """녹화 중 넘긴 오류를 일지에 남긴다. **예외 종류만** — 메시지에 화면 글자가 섞일 수 있다."""
     from vader.core import journal
     journal.record(journal.Entry(at=journal.now(), job_id="", rune_id="recorder", level="warning",
-                                 message=f"녹화가 {what} 하나를 놓쳤습니다", fields={"error": type(exc).__name__}))
+                                 message=message, fields={"error": type(exc).__name__}))
 
 
 def probe_at(x: int, y: int, *, skip_pid: int = 0) -> Step | None:
@@ -304,7 +321,8 @@ def _inside(info, x: int, y: int) -> dict:
         box = info.rectangle
         width = max(1, box.right - box.left)
         height = max(1, box.bottom - box.top)
-    except Exception:
+    except Exception as exc:
+        _note("컨트롤 안 누른 자리를 못 재 한가운데로 둡니다", exc)   # 재생이 가운데를 누르는 이유
         return {}
     return {
         "ctrl_x": round(min(1.0, max(0.0, (x - box.left) / width)), 4),
@@ -343,7 +361,7 @@ def _split_count(token: str) -> tuple[str, int]:
     """`{DOWN 3}` → `({DOWN}, 3)`. 횟수가 없으면 1."""
     inner = token[1:-1] if token.startswith("{") and token.endswith("}") else token
     head, _, tail = inner.rpartition(" ")
-    if head and tail.isdigit():
+    if head and tail.isascii() and tail.isdigit() and len(tail) <= 4:   # "²" 는 int() 가 못 읽고, 아주 긴 수는 int() 가 거절한다
         return "{" + head + "}", int(tail)
     return token, 1
 
@@ -443,9 +461,9 @@ def replay(step: Step, window, log=None) -> bool:
         try:
             send_keys(step.keys, pause=0.08)
         except Exception as exc:
-            log("error", "키를 보내지 못했습니다", what=step.label(), error=str(exc))
+            log("error", "키를 보내지 못했습니다", what=step.trace(), error=type(exc).__name__)
             return False
-        log("info", "키를 보냈습니다", what=step.label())
+        log("info", "키를 보냈습니다", what=step.trace())
         return True
 
     attempts = []
@@ -463,29 +481,30 @@ def replay(step: Step, window, log=None) -> bool:
     for how, kwargs in attempts:
         try:
             _click_inside(window.child_window(**kwargs), step)
-            log("info", "단계를 재생했습니다", how=how, what=step.label())
-            return True
         except Exception as exc:
             # **왜 못 찾았는지 남긴다.** 조용히 좌표로 떨어지면 원인을 못 본다 —
             # 마스터 로그에 "좌표로 눌렀습니다" 만 있고 이유가 없었다.
-            problems.append(f"{how}: {type(exc).__name__} {exc}")
+            problems.append(f"{how}: {type(exc).__name__}")
+            continue
+        log("info", "단계를 재생했습니다", how=how, what=step.trace())   # try 밖 — 기록 오류가 누른 것을 다시 누르게 하지 않는다
+        return True
 
     if step.rel_x or step.rel_y:
         try:
             _click_relative(window, step)
-            log(
-                "warning",
-                "이름으로 못 찾아 좌표로 눌렀습니다. **창 크기가 바뀌면 "
-                "깨집니다** — 다시 녹화하세요",
-                what=step.label(),
-                tried=problems,
-            )
-            return True
         except Exception as exc:
-            log("error", "좌표로도 못 눌렀습니다", what=step.label(), error=str(exc))
+            log("error", "좌표로도 못 눌렀습니다", what=step.trace(), error=type(exc).__name__)
             return False
+        log(
+            "warning",
+            "이름으로 못 찾아 좌표로 눌렀습니다. **창 크기가 바뀌면 "
+            "깨집니다** — 다시 녹화하세요",
+            what=step.trace(),
+            tried=problems,
+        )
+        return True
 
-    log("error", "단계를 재생하지 못했습니다", what=step.label())
+    log("error", "단계를 재생하지 못했습니다", what=step.trace())
     return False
 
 

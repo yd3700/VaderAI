@@ -394,7 +394,7 @@ class JobContext:
         #: 실제로 눌린 단계 수. 0 이면 아직 시작도 안 한 것이다.
         played = 0
         skipped: list[str] = []
-        for step in steps:
+        for number, step in enumerate(steps, start=1):
             # **누르기 전에 묻는다.** 부르는 쪽은 "이 단계는 내가 직접 한다"
             # 를 아는 유일한 쪽이다. 누른 뒤에 물으면 이미 늦다.
             if stop is not None and stop(step):
@@ -404,7 +404,7 @@ class JobContext:
                     name=name,
                     played=played,
                     of=len(steps),
-                    next=step.label(),
+                    next=step.trace(),
                 )
                 # **누른 것이 하나도 없으면 성공이 아니다** — 아래로 내려가 그렇게 말한다.
                 # 예전엔 여기서 바로 성공을 돌려줘, 룬이 열리지도 않은 화면을 기다렸다.
@@ -417,7 +417,7 @@ class JobContext:
                         "error",
                         "녹화한 창에 붙지 못해 녹화를 재생하지 못했습니다",
                         name=name,
-                        error=f"{type(exc).__name__}: {exc}",
+                        error=type(exc).__name__,
                         played=played,
                     )
                     return False
@@ -427,7 +427,6 @@ class JobContext:
                         "녹화한 창이 여럿 떠 있어 어느 창인지 고를 수 없습니다. "
                         "같은 프로그램 창을 하나만 남기고 다시 실행해 주세요",
                         name=name,
-                        window=stable_part(step.window_title),
                         played=played,
                     )
                     return False
@@ -438,20 +437,19 @@ class JobContext:
                         # `login()` 으로 이미 했고, 그래서 그 창이 없다.
                         # 창이 없으면 키를 **아무 데도 안 보낸다.** 엉뚱한
                         # 창에 넣을 위험 없이 지나갈 수 있다.
-                        skipped.append(step.label())
+                        skipped.append(step.trace())
                         continue
                     self.log(
                         "error",
                         "녹화한 창을 하나로 못 찾았습니다. 없거나 여럿입니다",
                         name=name,
-                        window=stable_part(step.window_title),
                         played=played,
                     )
                     return False
                 window = found
             if window is None:
                 # 첫 단계부터 창을 모른다. 좌표를 어디에 대야 할지도 모른다.
-                self.log("error", "어느 창인지 모르는 단계입니다", what=step.label())
+                self.log("error", "어느 창인지 모르는 단계입니다", step=number, what=step.trace())
                 return False
             # **한 단계라도 못 누르면 실패다.** 절반만 눌린 메뉴는 아무것도
             # 안 누른 것보다 나쁘다 — 화면이 어디에 있는지 아무도 모른다.
@@ -459,7 +457,7 @@ class JobContext:
             # **여기는 시작 전이라고 봐주지 않는다** (codex 지적). 창을 찾았다는
             # 것은 이미 눌러 봤다는 뜻이다. 그 실패를 넘기면 메뉴가 반쯤 열린
             # 채로 다음 키가 나간다 — 위 원칙이 막으려던 바로 그 모양이다.
-            if not recorder.replay(step, window, log=self.log):
+            if not recorder.replay(step, window, log=lambda level, message, **f: self.log(level, message, step=number, **f)):
                 return False
             played += 1
 
