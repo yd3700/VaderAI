@@ -19,10 +19,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: { python-version: "3.12.6" }
-      - run: |
-          python -m pip install --upgrade pip
-          python -m pip install ".[desktop,workshop]" pytest
-      - run: python -m pytest -q
+      # 명령마다 단계를 나눈다 — 한 블록에서는 앞 명령의 실패가 뒤 명령의 성공에 가려진다 (codex1 release-lock 회신 1)
+      - run: python -m venv .venv            # 러너 파이썬에 미리 깔린 것과 섞이지 않게 — 잠금 대조가 우리 설치만 본다
+      - run: .venv\Scripts\python -m pip install pip==26.3
+      - run: .venv\Scripts\python -m pip install -c packaging/constraints.txt ".[desktop,workshop]" pytest
+      - run: .venv\Scripts\python packaging/check_lock.py
+      - run: .venv\Scripts\python -m pytest -q
 
   build:
     needs: test
@@ -35,13 +37,14 @@ jobs:
         with: { python-version: "3.12.6" }
       - uses: actions/setup-dotnet@v5
         with: { dotnet-version: "9.0.x" }
-      - name: Toolchains
-        run: |
-          rustup toolchain install 1.99.1 --profile minimal
-          dotnet tool install -g vpk --version 1.2.161
-          python -m venv .venv-desktop
-          .venv-desktop\Scripts\python -m pip install --upgrade pip
-          .venv-desktop\Scripts\python -m pip install ".[desktop,eonm,supply,gemini,claude,workshop]" typer==0.21.2 pyinstaller==6.22.3 velopack==1.2.161   # typer: PyInstaller 가 mcp.cli 를 모을 때 필요
+      - run: rustup toolchain install 1.99.1 --profile minimal
+      - run: dotnet tool install -g vpk --version 1.2.161
+      - run: python -m venv .venv-desktop
+      # 모든 패키지를 현장에서 검증된 판으로 묶는다 — 하한만 있으면 빌드마다 최신판이 들어온다(google-genai 3.x, 2026-12-01)
+      - run: .venv-desktop\Scripts\python -m pip install pip==26.3
+      - run: .venv-desktop\Scripts\python -m pip install -c packaging/constraints.txt ".[desktop,eonm,supply,gemini,claude,workshop]" typer pyinstaller velopack   # typer: PyInstaller 가 mcp.cli 를 모을 때 필요
+      - run: .venv-desktop\Scripts\python -m pip check
+      - run: .venv-desktop\Scripts\python packaging/check_lock.py
       # 업데이트 피드 = 운영 웹(초대 키가 든 주소, 저장소 비밀 UPDATE_FEED_URL). GitHub 릴리스 주소는 쓰지 않는다 —
       # Velopack(ureq)이 release-assets 로 넘어갈 때 jwt 를 잃어 404 (0.1.37 에서 확인, 2026-11-25).
       # 태그 빌드만 피드를 넣고, 비밀이 없으면 멈춘다. main·PR 빌드는 업데이트가 꺼진 채로 만든다 (codex1).
