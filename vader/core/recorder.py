@@ -238,9 +238,9 @@ class Recorder:
                 ctypes.windll.user32.GetCursorPos(ctypes.byref(point))
                 try:
                     self.capture(point.x, point.y)
-                except Exception:
-                    # 시연 중에 예외로 멈추면 사용자는 녹화가 도는 줄 안다.
-                    pass
+                except Exception as exc:
+                    # 시연 중에 예외로 멈추면 사용자는 녹화가 도는 줄 안다. 놓친 것만 일지에 남긴다
+                    _missed("클릭", exc)
             pressed = down
 
             # **이동 키만 본다.** 글자 키는 이 목록에 없다 — 비밀번호를
@@ -251,11 +251,18 @@ class Recorder:
                     keys_down.add(code)
                     try:
                         self.capture_key(token)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        _missed("키", exc)
                 elif not held:
                     keys_down.discard(code)
             time.sleep(POLL_SECONDS)
+
+
+def _missed(what: str, exc: Exception) -> None:
+    """녹화가 놓친 단계를 일지에 남긴다. **예외 종류만** — 메시지에 화면 글자가 섞일 수 있다."""
+    from vader.core import journal
+    journal.record(journal.Entry(at=journal.now(), job_id="", rune_id="recorder", level="warning",
+                                 message=f"녹화가 {what} 하나를 놓쳤습니다", fields={"error": type(exc).__name__}))
 
 
 def probe_at(x: int, y: int, *, skip_pid: int = 0) -> Step | None:
@@ -428,7 +435,7 @@ def replay(step: Step, window, log=None) -> bool:
     찾았는지 남긴다 — 좌표까지 내려갔다면 그건 다음에 깨질 신호다.
     """
     log = log or (lambda level, message, **fields: None)
-    _bring_forward(window)
+    _bring_forward(window, log)
     if step.keys:
         # **좌표도 UIA 도 안 쓴다.** 창이 움직여도 같다 (마스터 제안).
         from pywinauto.keyboard import send_keys
@@ -482,7 +489,7 @@ def replay(step: Step, window, log=None) -> bool:
     return False
 
 
-def _bring_forward(window) -> None:
+def _bring_forward(window, log=None) -> None:
     """누르기 전에 그 창을 앞으로 — **그 프로그램이 이미 앞에 있으면 건드리지 않는다.**
 
     뒤에 있는 창의 첫 클릭은 창을 앞으로 가져오는 데만 쓰이고 메뉴가 안 열린다 —
@@ -500,8 +507,10 @@ def _bring_forward(window) -> None:
         if handle and _pid_of(ctypes.windll.user32.GetForegroundWindow()) == _pid_of(handle):
             return
         window.set_focus()
-    except Exception:
-        pass
+    except Exception as exc:
+        # 앞으로 못 오면 다음 클릭은 창을 깨우기만 한다(이온엠 [지움], 2026-12-01) — 그 이유를 남긴다
+        if log:
+            log("warning", "창을 앞으로 가져오지 못했습니다", error=type(exc).__name__)
 
 
 def _click_inside(control, step: Step) -> None:

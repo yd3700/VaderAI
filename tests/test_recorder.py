@@ -1638,3 +1638,22 @@ def test_a_rune_with_its_own_recordings_never_falls_back_to_the_old_one(isolated
     ctx = _ctx_for(tmp_path)
     assert ctx.replay("navigation") is False
     assert any("녹화가 없습니다" in m for _l, m in _logged(ctx._events))
+
+
+def test_a_window_that_will_not_come_forward_is_logged_by_kind_only(monkeypatch):
+    """앞으로 못 오면 다음 클릭은 창을 깨우기만 한다(이온엠 [지움], 2026-12-01). 조용히 넘기지 않고 예외 종류를 남긴다."""
+    class Stuck:
+        handle = 0
+        def set_focus(self):
+            raise RuntimeError("화면 글자")
+    seen = []
+    recorder._bring_forward(Stuck(), lambda level, message, **f: seen.append((level, f)))
+    assert seen == [("warning", {"error": "RuntimeError"})]
+
+
+def test_a_missed_capture_goes_to_the_journal_without_its_message(monkeypatch):
+    from vader.core import journal
+    got = []
+    monkeypatch.setattr(journal, "record", got.append)
+    recorder._missed("클릭", OSError("화면 글자"))
+    assert got[0].level == "warning" and got[0].fields == {"error": "OSError"} and "화면 글자" not in str(got[0])
