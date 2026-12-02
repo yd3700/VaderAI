@@ -354,12 +354,12 @@ class DesktopController:
         """AI 선택 화면. 키 값은 오지 않는다 — 있는지만."""
         return ai_choice.view()
 
-    def ai_connect(self, provider, key=None, model=None):
+    def ai_connect(self, provider, key=None, model=None, assign=False):
         """키(또는 저장된 키)로 연결 확인 → 통과하면 저장. 실행 중에는 바꾸지 않는다 (codex1 지적).
         확인(네트워크)은 잠금 밖에서, 저장은 잠금 안에서 다시 확인한 뒤 — 확인하는 사이 작업이 시작될 수 있다."""
         with self.lock:
             self._idle('AI 연결을 바꾸세요')
-        return ai_choice.connect(str(provider), key or None, model or None, guard=self._ai_saving)
+        return ai_choice.connect(str(provider), key or None, model or None, guard=self._ai_saving, assign=assign is True)
 
     def ai_add(self, provider, model):
         """연결된 서비스에 모델 하나 더하기."""
@@ -377,6 +377,12 @@ class DesktopController:
         with self.lock:
             self._idle('기본 AI 를 바꾸세요')
             return ai_choice.set_default(str(provider))
+
+    def ai_assign(self, role, provider):
+        """업무 칩 — 그 업무 하나를 이 AI 에 (마스터 2026-12-02)."""
+        with self.lock:
+            self._idle('AI 업무를 바꾸세요')
+            return ai_choice.assign(str(role), str(provider))
 
     def ai_disconnect(self, provider):
         with self.lock:

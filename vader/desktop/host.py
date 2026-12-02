@@ -121,6 +121,7 @@ class DesktopAPI:
                 'ai_default': self._controller.ai_default,
                 'ai_add': self._controller.ai_add,
                 'ai_disconnect': self._controller.ai_disconnect,
+                'ai_assign': self._controller.ai_assign,
                 'mapping': self._controller.mapping,
                 'mapping_correct': self._controller.mapping_correct,
                 'mapping_save': self._controller.mapping_save,
@@ -233,7 +234,7 @@ class DesktopAPI:
                 console_ai.set_alive(None)
                 if self._gen != gen:
                     return _LOCKED   # noqa: B012 — 도는 사이 잠겼다. 답도 오류 문장도 잠긴 화면에 보내지 않는다
-            if method in ('ai_connect', 'ai_default', 'ai_add', 'ai_disconnect'):
+            if method in ('ai_connect', 'ai_default', 'ai_add', 'ai_disconnect', 'ai_assign'):
                 conversation.reassign()   # 기본 AI 가 바뀌었을 수 있다 — 대화도 다음 턴에 다시 고른다
             return json.loads(json.dumps({'ok': True, 'data': data}, ensure_ascii=False, default=str))
         except Exception as exc:
@@ -611,7 +612,7 @@ def _refuse(message):
 #: (tests/test_desktop_chat.py 가 왼쪽 메뉴 이름을 맞춰 본다). 도구가 없으니 일지·녹화는 읽지 못한다.
 CHAT_FACTS = """화면 구성 (VaderAI 데스크톱):
 
-- 왼쪽 세로 메뉴는 위에서부터 `메인`, `메신저` (친구와 1:1 대화 서랍), `할 일`, `내 룬`, `제작소`, `광장`. 아래쪽에 `로그인` (웹 계정 연결), `AI 연결` (쓸 AI 서비스에 키를 넣고 기본 AI 를 고름)
+- 왼쪽 세로 메뉴는 위에서부터 `메인`, `메신저` (친구와 1:1 대화 서랍), `할 일`, `내 룬`, `제작소`, `광장`. 아래쪽에 `로그인` (웹 계정 연결), `AI 연결` (쓸 AI 서비스에 키를 넣고, 카드의 업무 칩으로 문서 읽기·룬 판단·대화·비서를 맡김)
 - 창의 X 를 누르면 창만 숨고 작업 표시줄 트레이에서 계속 실행됩니다(메신저 알림을 받음). 끄려면 트레이 아이콘을 오른쪽 클릭해 `종료` 를 누릅니다
 - `메신저`: 웹 계정 화면에서 만 14세 이상 확인 후 @아이디를 정하면 쓸 수 있습니다. 상대의 아이디를 정확히 알아야 찾을 수 있고, 친구 요청을 상대가 수락해야 대화합니다. 처음 대화하기 전에 **안전 번호**(60자리)를 전화나 직접 만나 상대 화면과 같은지 확인해야 보낼 수 있습니다. 대화는 두 PC 사이에서만 풀리게 암호화됩니다. 메신저는 계정당 PC 한 대에서 쓰고, PC 를 바꾸려면 웹 계정 화면에서 예전 PC 의 메신저를 해제합니다. 메인 3D 그래프의 민트색 원들이 친구이고, 그 바깥의 #낱말은 이 PC 의 대화에서 자주 나온 키워드입니다(이 PC 안에서만 셉니다). **당신은 메신저 대화 내용을 볼 수 없습니다.**
 - 왼쪽 세로 메뉴의 화면들:

@@ -21,6 +21,7 @@ pause:'<path d="M8 4v16M16 4v16"/>',play:'<path d="m8 4 12 8-12 8Z"/>',stop:'<re
 search:'<circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/>',
 settings:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
 info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',
+notice:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5h.01"/>',
 link:'<path d="m9 15 6-6M7 14l-2 2a4 4 0 0 0 6 6l3-3M10 5l3-3a4 4 0 0 1 6 6l-2 2"/>',
 attach:'<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4L14.5 7"/>',
 close:'<path d="M6 6l12 12M18 6 6 18"/>',
@@ -31,6 +32,7 @@ people:'<circle cx="9" cy="8" r="3.5"/><path d="M3 20a6 6 0 0 1 12 0M16 4.5a3.5 
 shield:'<path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
 chat:'<path d="M12 4c4.7 0 8.5 3 8.5 6.8s-3.8 6.7-8.5 6.7c-.9 0-1.8-.1-2.6-.3L5 19.5l1.1-3.6C4.5 14.7 3.5 12.9 3.5 10.8 3.5 7 7.3 4 12 4Z"/>',
 user:'<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
+userAdd:'<circle cx="9.5" cy="8.5" r="3.8"/><path d="M2.5 20a7 7 0 0 1 14 0M19.5 7.5v6M16.5 10.5h6"/>',
 record:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/>'
 };
 const icon=(name)=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.core)+'</svg>';

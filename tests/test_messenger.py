@@ -709,6 +709,15 @@ def test_read_mark_survives_restart_and_only_moves_forward(talking):
     assert messenger.friends()[0]["seen"] == last
 
 
+def test_active_counts_my_own_sent_message_for_the_recent_order(talking):
+    """대화 목록은 최근순 — 받은 시각(last)만 보면 내가 방금 보낸 대화가 안 올라온다 (2026-12-02)."""
+    server, people, be = talking
+    be("gana")
+    messenger.send(people["dara"]["account"], "TEST 보냄")
+    f = messenger.friends()[0]
+    assert f["last"] is None and f["active"]                # 받은 건 없어도 보낸 시각으로 선다
+
+
 def test_keywords_come_from_the_conversation_without_particles(talking):
     """대화 키워드 — 조사를 떼고 자주 나온 낱말부터. 인사말은 뺀다 (2026-11-10)."""
     server, people, be = talking

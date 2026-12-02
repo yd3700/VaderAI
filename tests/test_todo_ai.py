@@ -15,7 +15,7 @@ def test_ai_proposes_checked_changes_and_only_applied_ones_happen(isolated_setti
     later = (datetime.now() + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
     sent = {}
 
-    def fake_ask(text, now, open_cards, mine=None, runes=None):
+    def fake_ask(text, now, open_cards, mine=None, runes=None, expect=None):
         sent["titles"] = [c["title"] for c in open_cards]
         return "설명 " + json.dumps({"changes": [
             {"op": "snooze", "ref": "c1", "until": later.strftime("%Y-%m-%dT%H:%M")},
@@ -80,7 +80,7 @@ def test_a_past_question_is_looked_up_on_this_pc_and_the_records_never_reach_the
     today = datetime.now().date()
     sent = {}
 
-    def fake_ask(text, now, open_cards, mine=None, runes=None):
+    def fake_ask(text, now, open_cards, mine=None, runes=None, expect=None):
         sent["titles"] = [c["title"] for c in open_cards]
         return json.dumps({"changes": [], "note": "단가표를 찾아볼게요",
                            "lookup": {"start": (today - timedelta(days=7)).isoformat(), "end": (today + timedelta(days=30)).isoformat(),
@@ -130,9 +130,13 @@ def test_the_named_destination_is_the_provider_that_actually_receives_the_questi
     monkeypatch.setattr(ai_choice, "label_for", lambda name: f"label-{name}")
     for name in ("prov-a", "prov-b"):
         picked["name"] = name
-        assert todo_ai.target() == {"label": f"label-{name}"}
-        todo_ai.propose("정리해줘")
+        assert todo_ai.target() == {"label": f"label-{name}", "id": name}
+        todo_ai.propose("정리해줘", expect=name)
         assert got[-1] == name
+    sent = len(got)
+    with pytest.raises(todo_ai.TodoAiError, match="바뀌었어요"):
+        todo_ai.propose("정리해줘", expect="prov-a")   # 화면이 본 담당(prov-a)과 지금 담당(prov-b)이 다르다
+    assert len(got) == sent, "AI 에 아무것도 보내지 않는다"
 
 
 def test_the_assistant_can_suggest_a_rune_by_name_only_and_linking_happens_on_press(isolated_settings, monkeypatch):

@@ -162,3 +162,18 @@ body.msg-open{grid-template-columns:72px minmax(0,1fr) 380px}
 .msg.me .msg-to-todo{align-self:flex-end}
 .msg:hover .msg-to-todo,.msg-to-todo:focus-visible{opacity:1}
 .msg-assist .msg-draft{justify-self:start;padding:8px 14px;font-size:13px}
+
+/* 목록 머리 — [대화] [친구] 탭 + 돋보기·사람+ (마스터 2026-12-02, codex1·anti1 합의) */
+.msg-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding-bottom:6px}
+.msg-tabs{display:flex;gap:4px}
+.msg-tab{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:0;border-radius:8px;background:none;color:var(--muted);font:inherit;font-size:14px;font-weight:600}
+.msg-tab:hover{color:var(--text);background:#ffffff08}
+.msg-tab[aria-selected="true"]{color:var(--text);background:#ffffff0f}
+.msg-tab-n{min-width:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
+.msg-tools{display:flex;gap:2px}
+.msg-tool{width:34px;height:34px;border:0;color:var(--muted)}.msg-tool svg{width:18px;height:18px}
+.msg-tool:hover,.msg-tool[aria-expanded="true"]{color:var(--text);background:#ffffff0f}
+.msg-search input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;font-size:14px}
+.msg-person{grid-template-columns:auto 1fr auto}
+.msg-person .msg-when{grid-column:3;grid-row:1;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.msg-invites .msg-row{flex-wrap:wrap}

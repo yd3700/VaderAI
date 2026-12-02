@@ -109,8 +109,8 @@ def test_a_new_pc_connects_with_one_key_and_that_ai_becomes_the_default(new_pc, 
     assert ai_choice.view()["default"] is None and not ai_choice.ready()
     with pytest.raises(OcrProviderUnavailable, match="AI 연결"):
         choose("infer")
-    result = ai_choice.connect("nvidia", key="nv-새-키")
-    assert result["ok"] and result["default"] == "nvidia" and ai_choice.ready()
+    result = ai_choice.connect("nvidia", key="nv-새-키", assign=True)   # [연결하고 빈 업무 맡기기]
+    assert result["ok"] and result["assigned"]["infer"] == "nvidia" and result["assigned"]["chat"] == "nvidia" and ai_choice.ready()
     assert config.api_key("nvidia") == "nv-새-키" and "nv-새-키" not in new_pc.read_text(encoding="utf-8")
     url, body, headers = answers.sent[0]
     assert url == "https://integrate.api.nvidia.com/v1/chat/completions"
@@ -151,8 +151,8 @@ def test_default_and_disconnect(old_pc, answers):
     # 기본을 끊으면 기본은 비운다 — 남은 AI(gptoss)를 몰래 올리지 않는다
     assert shown["default"] is None and "gemini" not in config.get("api.providers")
     assert secrets.get(config.secret_name("gemini")) is None
-    with pytest.raises(OcrProviderUnavailable, match="기본 AI 가 없습니다"):
-        choose("extract")
+    with pytest.raises(OcrProviderUnavailable, match="문서 읽기를 맡은 AI 가 없습니다"):
+        choose("extract")                                       # 문서 담당(Gemini)을 끊었다 — 다시 고를 때까지 멈춘다
 
 
 def test_a_settings_write_failure_puts_the_old_key_back(old_pc, answers, monkeypatch):
@@ -183,7 +183,7 @@ def test_documents_move_only_when_the_default_cannot_read(old_pc, answers):
     ai_choice.migrate()
     ai_choice.set_default("gemini")
     _put("gemini", "checked", {"ok": False, "model": "gemini-2.5-flash"})
-    with pytest.raises(OcrProviderUnavailable, match="기본 AI 를 쓸 수 없습니다"):
+    with pytest.raises(OcrProviderUnavailable, match="쓸 수 없습니다"):
         choose("extract")                                       # 막힌 것이지 못 읽는 게 아니다 — 넘기지 않는다
 
 
@@ -195,15 +195,15 @@ def _put(name, field, value):
 
 
 def test_a_model_added_to_a_connection_shares_its_key_and_waits_for_the_star(new_pc, answers):
-    ai_choice.connect("nvidia", key="nv-키")
+    ai_choice.connect("nvidia", key="nv-키", assign=True)
     result = ai_choice.add_model("nvidia", "openai/gpt-oss-20b")
     assert result["ok"], result["message"]
     new = config.get("api.providers.nvidia-2")
     assert new["connection"] == "nvidia" and new["base_url"] == ai_choice.PRESETS["nvidia"]["base_url"]
     assert config.api_key("nvidia-2") == "nv-키" and secrets.get(config.secret_name("nvidia-2")) is None
     assert answers.sent[-1][2]["Authorization"] == "Bearer nv-키" and answers.sent[-1][1]["model"] == "openai/gpt-oss-20b"
-    assert config.get("api.default") == "nvidia" and choose("infer") == "nvidia"   # 별을 옮겨야 쓴다
-    assert ai_choice.set_default("nvidia-2")["default"] == "nvidia-2" and choose("infer") == "nvidia-2"
+    assert choose("infer") == "nvidia"                                  # 더한 모델은 칩을 눌러야 쓴다
+    assert ai_choice.assign("infer", "nvidia-2")["assigned"]["infer"] == "nvidia-2" and choose("infer") == "nvidia-2"
     with pytest.raises(ai_choice.ChoiceError, match="이미 있는"):
         ai_choice.add_model("nvidia-2", "openai/gpt-oss-20b")
     with pytest.raises(ai_choice.ChoiceError):
@@ -283,7 +283,9 @@ def test_a_logged_in_console_takes_documents_without_a_key_and_never_becomes_the
     ai_choice.migrate()
     default = config.get("api.default")
     result = ai_choice.connect("claude_console")
-    assert result["ok"] and config.get("api.documents") == "claude_console"
+    assert result["ok"] and config.get("api.documents") == "gemini", "이전이 적어 둔 문서 담당 그대로 — 연결만으로 옮기지 않는다"
+    ai_choice.assign("extract", "claude_console")          # 업무 칩 한 번 (마스터 2026-12-02)
+    assert config.get("api.documents") == "claude_console"
     assert config.get("api.default") == default, "기본 AI 는 그대로 — 판단·대화는 원래 AI 가 맡는다"
     assert choose("extract") == "claude_console" and choose("infer") == default
     # 모델 이름을 잘못 넣어 확인이 실패해도 쓰던 모델은 그대로 (codex1 지적)
@@ -301,7 +303,7 @@ def test_a_logged_in_console_takes_documents_without_a_key_and_never_becomes_the
     with pytest.raises(OcrProviderUnavailable, match="문서 읽기를 맡은"):
         choose("extract")
     ai_choice.disconnect("claude_console")
-    assert config.get("api.documents") is None
+    assert config.get("api.documents") is False, "맡긴 AI 를 끊으면 다시 고를 때까지 문서 읽기를 멈춘다"
 
 
 def test_a_logged_in_console_that_passes_the_chat_check_can_take_the_star(old_pc, answers, monkeypatch):
@@ -319,12 +321,12 @@ def test_a_logged_in_console_that_passes_the_chat_check_can_take_the_star(old_pc
     assert card["usage"]["windows"][0]["used_percent"] == 7
     ai_choice.set_default("codex_console")
     assert choose("chat") == "codex_console" and choose("infer") == "codex_console"
-    assert choose("extract") == "codex_console" and config.get("api.documents") == "codex_console"
+    assert choose("extract") == "gemini", "문서 담당(이전이 적어 둔 Gemini)은 별과 상관없다"
     monkeypatch.setattr(console.ConsoleProvider, "chat", lambda self, messages: (_ for _ in ()).throw(OcrProviderUnavailable("x")))
     ai_choice.connect("codex_console")                  # 같은 모델 재확인 — 문서는 통과, 대화는 실패
     with pytest.raises(OcrProviderUnavailable, match="대화 확인"):
         choose("chat")                                  # 별이 남아도 대화에는 고르지 않는다
-    assert choose("extract") == "codex_console", "문서 읽기는 그대로"
+    assert choose("extract") == "gemini", "문서 읽기는 그대로"
     monkeypatch.setattr(console.ConsoleProvider, "chat", lambda self, messages: "네")
     ai_choice.connect("codex_console")
     monkeypatch.setattr(console.ConsoleProvider, "chat", lambda self, messages: (_ for _ in ()).throw(OcrProviderUnavailable("x")))
@@ -334,3 +336,99 @@ def test_a_logged_in_console_that_passes_the_chat_check_can_take_the_star(old_pc
     ai_choice.connect("codex_console", model="gpt-다른모델")
     card = next(c for c in ai_choice.view()["cards"] if c["id"] == "codex_console")
     assert card["model"] == "gpt-다른모델" and not card["can_default"], "새 모델은 대화 확인을 다시 통과해야 별을 받는다"
+
+
+def test_each_job_goes_to_the_ai_it_was_given_and_never_moves_by_itself(old_pc, answers, monkeypatch):
+    """AI 마다 맡을 업무 (마스터 2026-12-02) — 칩 한 번에 그 업무만 옮긴다. 막혀도 다른 AI 로 넘기지 않고, 끊으면 기본 AI 로."""
+    from vader.core.ocr import console
+
+    monkeypatch.setattr(console.shutil, "which", lambda name: f"C:/bin/{name}.cmd")
+    monkeypatch.setattr(console.ConsoleProvider, "complete", lambda self, prompt, schema: "OK")
+    monkeypatch.setattr(console.ConsoleProvider, "chat", lambda self, messages: "네")
+    ai_choice.migrate()
+    default = config.get("api.default")
+    shown = ai_choice.connect("claude_console")
+    assert shown["assigned"]["chat"] == default and shown["assigned"]["infer"] == default   # 연결만으로는 그대로
+    card = next(c for c in shown["cards"] if c["id"] == "claude_console")
+    assert set(card["roles"]) >= {"extract", "chat"}
+    shown = ai_choice.assign("chat", "claude_console")
+    assert shown["assigned"]["chat"] == "claude_console" and shown["assigned"]["infer"] == default
+    assert choose("chat") == "claude_console" and choose("infer") == default
+    with pytest.raises(ai_choice.ChoiceError):
+        ai_choice.assign("infer", "claude")                    # 연결 안 된 AI 에는 못 맡긴다
+    with pytest.raises(ai_choice.ChoiceError):
+        ai_choice.assign("cook", "gemini")
+    monkeypatch.setattr(console.shutil, "which", lambda name: None)       # 맡은 AI 가 사라졌다
+    with pytest.raises(OcrProviderUnavailable, match="대화·비서를 맡은"):
+        choose("chat")                                         # 기본 AI 로 몰래 넘기지 않는다
+    ai_choice.disconnect("claude_console")
+    assert config.get("api.chat") is False and ai_choice.view()["assigned"]["chat"] is None
+    with pytest.raises(OcrProviderUnavailable, match="대화·비서를 맡은 AI 가 없습니다"):
+        choose("chat")                                         # 끊었다고 기본 AI 로 넘기지 않는다 — 다시 고를 때까지 멈춤
+    assert choose("infer") == default, "물려받던 업무는 그대로"
+    ai_choice.assign("chat", default)
+    assert choose("chat") == default
+
+
+def test_connect_only_takes_no_job_and_a_busy_owner_is_not_an_empty_job(new_pc, old_pc, answers, monkeypatch):
+    """[연결만] 은 키만 저장한다. [연결하고 빈 업무 맡기기] 도 한도·오류로 잠깐 못 쓰는 담당의 업무는 빈 것으로 보지 않는다."""
+    from vader.core.ocr import console
+
+    write_api(old_pc, {"default": None, "providers": {}})
+    shown = ai_choice.connect("nvidia", key="nv-키")                 # [연결만]
+    assert shown["ok"] and set(shown["assigned"].values()) == {None} and not ai_choice.ready()
+    ai_choice.connect("nvidia")                                       # 저장된 키로 다시 확인 — 여전히 아무 업무도 없다
+    assert set(ai_choice.view()["assigned"].values()) == {None}
+    ai_choice.assign("chat", "nvidia")
+    monkeypatch.setattr(console.shutil, "which", lambda name: f"C:/bin/{name}.cmd")
+    monkeypatch.setattr(console.ConsoleProvider, "complete", lambda self, prompt, schema: "OK")
+    monkeypatch.setattr(console.ConsoleProvider, "chat", lambda self, messages: "네")
+    data = json.loads(old_pc.read_text(encoding="utf-8"))
+    data["api"]["providers"]["nvidia"]["checked"] = {"ok": False, "model": data["api"]["providers"]["nvidia"]["model"]}
+    old_pc.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    config.invalidate()                                               # 담당이 잠깐 막혔다
+    shown = ai_choice.connect("claude_console", assign=True)
+    assert shown["assigned"]["chat"] == "nvidia", "막힌 담당의 업무를 빈 것으로 보고 가져가지 않는다"
+    assert shown["assigned"]["extract"] == "claude_console", "정말 빈 업무(문서 읽기)만 채운다"
+
+
+def test_an_old_pc_keeps_its_reader_and_a_connect_only_ai_gets_no_documents(old_pc, answers, monkeypatch):
+    """기본 AI(NVIDIA)가 문서를 못 읽어 정책이 넘기던 PC — 이전이 그 AI 를 문서 담당으로 한 번 적는다.
+    그 뒤 [연결만] 한 AI 는 문서를 받지 않고, 칩을 눌러야 받는다 (codex1 ux 회신 2 #1)."""
+    data = json.loads(old_pc.read_text(encoding="utf-8"))
+    del data["api"]["providers"]["gemini"]                    # 문서를 읽는 AI 가 없는 PC
+    old_pc.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    config.invalidate()
+    ai_choice.migrate()
+    assert config.get("api.default") == "gptoss" and not config.get("api.documents") and config.get("api.jobs") == 1
+    ai_choice.connect("gemini", key=GEMINI_KEY)               # [연결만]
+    ai_choice.migrate()                                       # 다시 켜도 이전은 한 번만 — 새 카드를 담당으로 올리지 않는다
+    with pytest.raises(OcrProviderUnavailable):
+        choose("extract")
+    ai_choice.assign("extract", "gemini")
+    assert choose("extract") == "gemini"
+
+
+def test_the_one_time_move_writes_down_the_reader_the_old_policy_used(old_pc, answers):
+    ai_choice.migrate()                                       # 기본 gptoss 는 못 읽는다 — 넘겨받던 Gemini 를 적어 둔다
+    assert config.get("api.documents") == "gemini" and choose("extract") == "gemini"
+
+
+def test_the_one_time_move_never_invents_a_reader_the_old_policy_would_not_pick(old_pc, answers, monkeypatch):
+    """기본 AI 가 없으면 옛 정책도 문서를 안 넘겼다 — 비워 둔다. 첫 후보가 막혔으면 옛 정책처럼 다음 쓸 수 있는 AI (codex1 ux 회신 3)."""
+    data = json.loads(old_pc.read_text(encoding="utf-8"))
+    data["api"] = {"default": None, "providers": data["api"]["providers"]}
+    old_pc.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    config.invalidate()
+    ai_choice.migrate()
+    assert config.get("api.documents") is None and config.get("api.jobs") == 1
+    data = json.loads(old_pc.read_text(encoding="utf-8"))
+    data["api"]["default"], data["api"]["jobs"] = "gptoss", None
+    prov = data["api"]["providers"]
+    data["api"]["providers"] = {"claude_console": {"model": "sonnet"}, **prov}   # 첫 문서 후보 — 이 PC 에 프로그램이 없다
+    old_pc.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    config.invalidate()
+    from vader.core.ocr import console
+    monkeypatch.setattr(console.shutil, "which", lambda name: None)
+    ai_choice.migrate()
+    assert config.get("api.documents") == "gemini", "막힌 첫 후보를 건너뛰고 옛 정책이 실제로 고르던 AI"

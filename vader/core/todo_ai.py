@@ -98,9 +98,10 @@ def target() -> dict:
     """[비서에게 묻기] 가 보낼 곳 — 화면이 보내기 **전에** 이름을 보인다 (codex1 next3 ①). 없으면 label 빈칸."""
     from vader.core import ai_choice
     try:
-        return {"label": ai_choice.label_for(resolve("chat").provider)}
+        provider = resolve("chat").provider
+        return {"label": ai_choice.label_for(provider), "id": provider}   # id — 보낼 때 그대로 돌려받아 바뀌었으면 멈춘다
     except Exception:  # noqa: BLE001 — 기본 AI 가 없거나 막혔다. 묻는 순간 이유가 나온다
-        return {"label": ""}
+        return {"label": "", "id": ""}
 
 
 def _mine() -> dict:
@@ -113,8 +114,12 @@ def _mine() -> dict:
         return {"messages": [], "convs": 0, "received": 0, "since": {}}
 
 
-def _ask(text: str, now: datetime, open_cards: list[dict], mine: dict | None = None, runes: list[str] | None = None) -> str:
+def _ask(text: str, now: datetime, open_cards: list[dict], mine: dict | None = None, runes: list[str] | None = None,
+         expect: str | None = None) -> str:
     chosen = resolve("chat")
+    if expect is not None and chosen.provider != expect:
+        # 화면 버튼에 보인 AI 와 지금 담당이 다르다 — 사람이 본 곳이 아닌 데로 보내지 않는다 (codex1 ux 회신 1 #3)
+        raise TodoAiError("보낼 AI 가 바뀌었어요. 버튼의 이름을 확인하고 다시 눌러 주세요.")
     factory = provider_factory(chosen.provider)
     if factory is None:
         raise OcrProviderUnavailable("연결된 AI 가 없습니다. 'AI 연결' 에서 연결하세요.")
@@ -205,7 +210,7 @@ def check(change: dict, by_id: dict, now: datetime) -> dict:
     return out
 
 
-def propose(text: str, now: datetime | None = None, runes: bool = False) -> dict:
+def propose(text: str, now: datetime | None = None, runes: bool = False, expect: str | None = None) -> dict:
     """사용자의 말 → 검사를 통과한 제안 목록 (아직 아무것도 안 바꿨다)."""
     text = (text or "").strip()
     if not text or len(text) > 500:
@@ -221,7 +226,7 @@ def propose(text: str, now: datetime | None = None, runes: bool = False) -> dict
             break
         rune_ids.append(rid)
         total += len(name)
-    got = _parse(_ask(text, now, open_cards, mine, [str(names[r])[:RUNE_NAME_MAX] for r in rune_ids]))
+    got = _parse(_ask(text, now, open_cards, mine, [str(names[r])[:RUNE_NAME_MAX] for r in rune_ids], expect))
     rune_refs = {f"u{i}": r for i, r in enumerate(rune_ids, 1)}
     refs = {f"c{i}": c["id"] for i, c in enumerate(open_cards, 1)}
     by_id = {c["id"]: c for c in open_cards}

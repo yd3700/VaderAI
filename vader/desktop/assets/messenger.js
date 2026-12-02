@@ -83,6 +83,7 @@ const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className
 function btn(text,m,cls='button ghost',data={}){const b=el('button',cls,text);b.type='button';b.dataset.m=m;Object.assign(b.dataset,data);return b;}
 function draw(){
  const f=ms.peer&&friend(ms.peer),r=ms.room&&roomOf(ms.room),view=ms.room?'room:'+ms.room:ms.peer||'list',same=stream.dataset.view===view;
+ if(view==='list'&&same&&ms.state==='ready'&&ms.tool==='search'&&document.activeElement?.id==='msgSearch'&&$('.msg-results',stream)){fillResults($('.msg-results',stream));return;}   // 받는 중에도 검색칸을 갈아 끼우지 않는다
  const find=$('#msgFind'),findValue=find?.value,findFocus=document.activeElement===find;
  const top=stream.scrollTop,atEnd=stream.scrollHeight-top-stream.clientHeight<48;
  back.hidden=!(ms.peer||ms.room);more.hidden=!(f&&f.state==='accepted');
@@ -106,31 +107,77 @@ function groupPick(f){
   await loadFriends();status(g?VaderI18n.t('@{0} 님을 {1} 에 넣었어요',f.handle,g.name):VaderI18n.t('@{0} 님을 그룹에서 뺐어요',f.handle),false,true);$('.msg-group-select[data-peer="'+f.account_id+'"]',stream)?.focus();}catch(e){}};
  return sel;
 }
+// 목록 — [대화] [친구] 두 탭 + 오른쪽 돋보기(이 PC 목록 안 거르기)·사람+(정확한 @아이디로 찾기) (마스터 2026-12-02, codex1·anti1 합의)
+// 대화 탭은 방·1:1·지난 대화를 한 목록에 최근순으로. 본문 미리보기는 없다. 검색어는 서버·AI 로 가지 않는다.
+const talkUnread=f=>(f.state==='accepted'||f.state==='ended')&&unread(f);
+const talkCount=()=>ms.friends.filter(talkUnread).length+ms.rooms.filter(r=>r.unread||r.state==='invited').length;
+const askCount=()=>ms.friends.filter(f=>f.state==='pending'&&!f.mine).length;
+const hit=(...words)=>!ms.q||words.some(w=>String(w||'').toLowerCase().includes(ms.q.trim().toLowerCase().replace(/^@/,'')));
+function when(at){
+ if(!at)return '';const d=new Date(at*1000),now=new Date(),day=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime(),gap=(day(now)-day(d))/864e5;
+ return gap<1?d.toLocaleTimeString(VaderI18n.lang==='en'?'en-US':'ko-KR',{hour:'2-digit',minute:'2-digit'}):gap<2?VaderI18n.word('어제'):(d.getMonth()+1)+'/'+d.getDate();
+}
 function drawList(){
  stream.removeAttribute('role');form.hidden=true;
  status(ms.state==='ready'?(ms.handle?VaderI18n.t('{0} 으로 대화해요','@'+ms.handle):''):'');
  if(ms.state!=='ready'){stream.append(gateNote());return;}
- const find=el('form','msg-find');find.innerHTML='<label for="msgFind">아이디로 친구 찾기</label><div class="chat-box"><input id="msgFind" autocomplete="off" spellcheck="false" maxlength="21" placeholder="@아이디" aria-describedby="msgFindHelp"><button class="button ghost" type="submit">찾기</button></div><p id="msgFindHelp" class="chat-note">아이디를 정확히 알아야 찾을 수 있어요. 목록이나 자동완성은 없어요.</p>';
- find.onsubmit=e=>{e.preventDefault();findHandle($('#msgFind').value);};
- stream.append(find);
- if(ms.found){const r=el('div','msg-found');r.setAttribute('role','status');
-  if(ms.found.found){const known=friend(ms.found.account_id);r.append(el('span','msg-handle','@'+ms.found.handle));
-   r.append(known&&live(known)?el('span','muted small',known.state==='accepted'?'이미 친구예요':'요청이 있어요'):btn('친구 요청','request','button primary',{id:ms.found.account_id}));}
-  else r.append(el('span','muted','찾지 못했어요. 아이디를 정확히 입력했는지 확인해 주세요.'));
-  stream.append(r);}
- stream.append(roomSection());
- // 멤버 그룹 (2026-11-18) — 친구는 자기 그룹 밑에, 그룹 없는 친구는 '친구' 밑에. 그룹은 이 PC 에만 있다.
+ const tab=ms.tab||'talks',bar=el('div','msg-bar'),tabs=el('div','msg-tabs');tabs.setAttribute('role','tablist');
+ for(const [k,label,n,unit] of [['talks','대화',talkCount(),'확인할 대화'],['friends','친구',askCount(),'받은 요청']]){
+  const b=btn('','tab','msg-tab',{tab:k});b.setAttribute('role','tab');b.setAttribute('aria-selected',String(tab===k));
+  b.append(el('span',null,VaderI18n.word(label)));if(n)b.append(el('span','msg-tab-n',String(n)));
+  b.setAttribute('aria-label',VaderI18n.word(label)+(n?VaderI18n.t(', {0} {1}건',VaderI18n.word(unit),n):''));tabs.append(b);}
+ const tools=el('div','msg-tools');
+ for(const [k,ic,name] of [['search','search','목록 검색'],['find','userAdd','아이디로 친구 찾기']]){
+  const b=btn('','tool','icon-button msg-tool',{tool:k});if(ic==='search')b.innerHTML=icon('search');else b.innerHTML=icon('userAdd');b.setAttribute('aria-label',VaderI18n.word(name));b.title=VaderI18n.word(k==='search'?'검색':'친구 찾기');
+  b.setAttribute('aria-expanded',String(ms.tool===k));tools.append(b);}
+ bar.append(tabs,tools);stream.append(bar);
+ if(ms.tool==='search'){const s=el('div','msg-search');
+  s.innerHTML='<label class="sr-only" for="msgSearch">목록 검색</label><input id="msgSearch" type="search" autocomplete="off" spellcheck="false" maxlength="40">';
+  $('label',s).textContent=VaderI18n.word('목록 검색');const i=$('input',s);i.placeholder=VaderI18n.word(tab==='talks'?'대화 이름 검색':'친구 이름·아이디 검색');i.value=ms.q||'';
+  i.oninput=()=>{ms.q=i.value;fillResults($('.msg-results',stream));};stream.append(s);}   // 결과만 — 입력칸·커서·한글 조합은 그대로 (codex1 ux 회신 1 #4)
+ if(ms.tool==='find'){const find=el('form','msg-find');
+  find.innerHTML='<label class="sr-only" for="msgFind">아이디로 친구 찾기</label><div class="chat-box"><input id="msgFind" autocomplete="off" spellcheck="false" maxlength="21" placeholder="@아이디 입력 후 Enter" aria-describedby="msgFindHelp"><button class="button ghost" type="submit">찾기</button></div><p id="msgFindHelp" class="chat-note">정확한 @아이디로만 찾아요</p>';
+  find.onsubmit=e=>{e.preventDefault();findHandle($('#msgFind').value);};stream.append(find);
+  if(ms.found){const r=el('div','msg-found');r.setAttribute('role','status');
+   if(ms.found.found){const known=friend(ms.found.account_id);r.append(el('span','msg-handle','@'+ms.found.handle));
+    r.append(known?.state==='accepted'?btn('대화 열기','open','button primary',{id:known.account_id}):known&&live(known)?el('span','muted small','요청을 보냈어요'):btn('친구 요청','request','button primary',{id:ms.found.account_id}));}
+   else r.append(el('span','muted','찾지 못했어요. 아이디를 정확히 입력했는지 확인해 주세요.'));
+   find.append(r);}}
+ const results=el('div','msg-results');stream.append(results);fillResults(results);
+}
+function fillResults(out){if(!out)return;out.replaceChildren();(ms.tab==='friends'?drawFriends:drawTalks)(out);}
+function drawTalks(out){
+ const invites=ms.rooms.filter(r=>r.state==='invited'&&hit(r.invited_by_handle,r.name));
+ if(invites.length){const ul=el('ul','msg-list msg-invites');
+  invites.forEach(r=>{const li=el('li','msg-row'),who=el('span','msg-handle',VaderI18n.t('@{0} 님의 방 초대',r.invited_by_handle||''));who.dataset.raw='';
+   li.append(who,el('small','muted',VaderI18n.t('{0}명',r.joined)),btn('수락','roomAccept','button primary',{room:r.id}),btn('거절','roomDecline','button ghost',{room:r.id}));ul.append(li);});
+  out.append(ul);}
+ const head=el('div','msg-rooms-head');head.append(el('h3','msg-group','대화'),btn(ms.making?'닫기':'+ 방 만들기','roomNew','text-button'));out.append(head);
+ if(ms.making)out.append(roomForm());
+ const items=[...ms.rooms.filter(r=>r.state!=='invited'&&(r.state!=='ended'||r.last)&&hit(r.name,...r.members.map(x=>x.handle))).map(r=>({at:r.last||0,li:roomRow(r)})),
+  ...ms.friends.filter(f=>(f.state==='accepted'||f.state==='ended')&&f.active&&hit(f.handle)).map(f=>({at:f.active,li:row(f,true)}))].sort((a,b)=>b.at-a.at);
+ if(!items.length){out.append(el('p','chat-note',ms.q?'찾는 대화가 없어요.':'아직 대화가 없어요. [친구] 탭에서 친구를 누르면 대화를 시작해요.'));return;}
+ const ul=el('ul','msg-list');items.forEach(x=>ul.append(x.li));out.append(ul);
+}
+function roomRow(r){
+ const li=el('li','msg-row'),b=btn('','roomOpen','msg-person',{room:r.id}),name=el('span','msg-handle',r.name);name.dataset.raw='';
+ b.append(el('span','friend-orb room-orb',String(r.members.filter(x=>x.state==='joined').length)),name);
+ const t=r.state==='ended'?'기록만 보기':r.unread?VaderI18n.t('새 메시지 {0}',r.unread):'';
+ if(t)b.append(el('small',r.unread?'new':'muted',t));b.append(el('time','msg-when',when(r.last)));li.append(b);return li;
+}
+function drawFriends(out){
  const named=new Set(ms.groups.map(g=>g.id)),inGroup=g=>f=>f.state==='accepted'&&f.group===g.id;
- const groups=[['받은 요청',f=>f.state==='pending'&&!f.mine],...ms.groups.map(g=>[g.name,inGroup(g),true]),
-  ['친구',f=>f.state==='accepted'&&!named.has(f.group)],['보낸 요청',f=>f.state==='pending'&&f.mine],
-  ['지난 대화',f=>f.state==='ended'],['차단',f=>f.state==='blocked']];
+ const groups=[['받은 요청',f=>f.state==='pending'&&!f.mine],...ms.groups.map(g=>[g.name,inGroup(g),true]),['친구',f=>f.state==='accepted'&&!named.has(f.group)]];
  let any=false;
- for(const [label,pick,mine] of groups){const fs=ms.friends.filter(pick);if(!fs.length)continue;any=true;
-  // 그룹 이름은 사용자가 지은 것 — 번역하지 않는다
-  const head=el('h3','msg-group',label);if(mine)head.dataset.raw='';stream.append(head);const list=el('ul','msg-list');
-  fs.forEach(f=>list.append(row(f)));stream.append(list);}
- if(!any)stream.append(el('p','chat-note','아직 친구가 없어요. 상대의 아이디로 찾아 요청을 보내 보세요.'));
- stream.append(groupManager());
+ for(const [label,pick,mine] of groups){const fs=ms.friends.filter(f=>pick(f)&&hit(f.handle,mine&&label));if(!fs.length)continue;any=true;
+  const head=el('h3','msg-group',label);if(mine)head.dataset.raw='';out.append(head);const list=el('ul','msg-list');   // 그룹 이름은 사용자가 지은 것 — 번역하지 않는다
+  fs.forEach(f=>list.append(row(f)));out.append(list);}
+ if(!any)out.append(el('p','chat-note',ms.q?'찾는 친구가 없어요.':'아직 친구가 없어요. 오른쪽 위 사람+ 를 눌러 아이디로 찾아 요청을 보내 보세요.'));
+ // 보낸 요청·차단은 접어 둔다
+ const rest=ms.friends.filter(f=>(f.state==='pending'&&f.mine||f.state==='blocked')&&hit(f.handle));
+ if(rest.length){const d=el('details','msg-groups'),s=el('summary',null,'보낸 요청·차단');s.append(el('span','muted',String(rest.length)));d.append(s);
+  const ul=el('ul','msg-list');rest.forEach(f=>ul.append(row(f)));d.append(ul);out.append(d);}
+ out.append(groupManager());
 }
 // 그룹 관리 — 접어 두는 칸. 만들기·이름 바꾸기·지우기(두 번 눌러). 친구를 넣는 곳은 대화 머리의 그룹 고르기.
 function groupManager(){
@@ -164,22 +211,6 @@ function groupManager(){
  return d;
 }
 // ── 그룹 채팅방 (2026-11-26) — 방 초대만으로 대화. 확인 안 된 멤버는 경고만, 방 이름은 이 PC 에만 ──
-function roomSection(){
- const wrap=el('section','msg-rooms'),head=el('div','msg-rooms-head');
- head.append(el('h3','msg-group','방'),btn(ms.making?'닫기':'방 만들기','roomNew','text-button'));wrap.append(head);
- if(ms.making)wrap.append(roomForm());
- const rs=ms.rooms.filter(r=>r.state!=='ended'||r.last);
- if(!rs.length&&!ms.making){wrap.append(el('p','chat-note','친구 여럿과 함께 이야기하려면 방을 만들어요.'));return wrap;}
- const ul=el('ul','msg-list');
- rs.forEach(r=>{const li=el('li','msg-row');
-  if(r.state==='invited'){const who=el('span','msg-handle',VaderI18n.t('@{0} 님의 방 초대',r.invited_by_handle||''));who.dataset.raw='';
-   li.append(who,el('small','muted',VaderI18n.t('{0}명',r.joined)),btn('수락','roomAccept','button primary',{room:r.id}),btn('거절','roomDecline','button ghost',{room:r.id}));ul.append(li);return;}
-  const b=btn('','roomOpen','msg-person',{room:r.id}),name=el('span','msg-handle',r.name);name.dataset.raw='';
-  b.append(el('span','friend-orb room-orb',String(r.members.filter(x=>x.state==='joined').length)),name);
-  const t=r.state==='ended'?'나온 방 · 기록만 볼 수 있어요':r.unread?VaderI18n.t('새 메시지 {0}',r.unread):'';
-  if(t)b.append(el('small',r.unread?'new':'muted',t));li.append(b);ul.append(li);});
- wrap.append(ul);return wrap;
-}
 function roomForm(){
  const f=el('form','msg-room-new'),fs=ms.friends.filter(x=>x.state==='accepted');
  f.append(el('p','chat-note','초대할 친구를 고르세요. 방에 들어온 멤버끼리는 친구가 아니어도 이야기할 수 있어요.'));
@@ -260,13 +291,13 @@ function roomPanel(r){
  d.append(btn('방 나가기','roomLeave','text-button danger',{room:r.id}));
  return d;
 }
-function row(f){
+function row(f,talk=false){
  const li=el('li','msg-row'),handle='@'+(f.handle||'알 수 없음');
  if(f.state==='accepted'||f.state==='ended'){
   const b=btn('','open','msg-person',{id:f.account_id});b.append(el('span','friend-orb',(f.handle||'?')[0].toUpperCase()),el('span','msg-handle',handle));
-  const t=f.state==='ended'?'친구가 아니에요 · 기록만 볼 수 있어요':f.changed?'키 바뀜':!f.ready?'상대가 메신저를 열면 대화할 수 있어요':!f.verified?'안전 번호 확인 필요':unread(f)?'새 메시지':'';
-  if(t)b.append(el('small',f.changed?'warn':unread(f)?'new':'muted',t));li.append(b);
-  if(f.state==='accepted'&&ms.groups.length)li.append(groupPick(f));return li;}
+  const t=f.state==='ended'?'기록만 보기':f.changed?'키 바뀜':!f.ready?'상대가 메신저를 열면 대화할 수 있어요':!f.verified?'안전 번호 확인 필요':unread(f)?'새 메시지':'';
+  if(t)b.append(el('small',f.changed?'warn':unread(f)?'new':'muted',t));if(talk)b.append(el('time','msg-when',when(f.active)));li.append(b);
+  if(!talk&&f.state==='accepted'&&ms.groups.length)li.append(groupPick(f));return li;}
  li.append(el('span','msg-handle',handle));
  if(f.state==='blocked')li.append(btn('차단 해제','unblock','text-button',{id:f.account_id}));
  else if(!f.mine)li.append(btn('수락','accept','button primary',{id:f.account_id}),btn('거절','remove','button ghost',{id:f.account_id}));
@@ -439,6 +470,9 @@ async function findHandle(h){
 async function act(b){
  const m=b.dataset.m,id=b.dataset.id||ms.peer;
  if(m==='open')return show(id);
+ if(m==='tab'){ms.tab=b.dataset.tab;ms.making=false;draw();return $('.msg-tab[aria-selected="true"]',stream)?.focus();}
+ if(m==='tool'){const k=b.dataset.tool;ms.tool=ms.tool===k?null:k;if(ms.tool!=='search')ms.q='';if(ms.tool!=='find')ms.found=null;draw();
+  return ($(ms.tool==='search'?'#msgSearch':ms.tool==='find'?'#msgFind':'.msg-tool[data-tool="'+k+'"]',stream))?.focus();}
  if(m==='roomOpen')return showRoom(b.dataset.room);
  if(m==='roomNew'){ms.making=!ms.making;ms.pick=new Set();draw();return;}
  if(m==='roomCreate'){if(!ms.pick.size)return;
@@ -553,6 +587,7 @@ back.onclick=()=>{leave();ms.peer=null;ms.room=null;input.value='';draw();($('#m
 box.addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(!b||b.disabled)return;b.disabled=true;Promise.resolve(act(b)).finally(()=>{b.disabled=false;syncCompose();});});
 form.onsubmit=e=>{e.preventDefault();say();};
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();say();}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!box.hidden&&ms.tool&&!ms.peer&&!ms.room){e.preventDefault();e.stopImmediatePropagation();const k=ms.tool;ms.tool=null;ms.q='';ms.found=null;draw();$('.msg-tool[data-tool="'+k+'"]',stream)?.focus();}},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!box.hidden&&!docked.matches&&!$('#settingsDialog').open){e.preventDefault();open(false,box.contains(document.activeElement));}});
 box.addEventListener('focusout',e=>{const to=e.relatedTarget;if(!docked.matches&&to&&!box.contains(to)&&to!==toggle&&!to.closest?.('[data-friend]'))open(false,false);});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick();if((ms.peer||ms.room)&&!box.hidden)refreshTalk(ms.epoch);}});

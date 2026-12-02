@@ -28,7 +28,7 @@ from urllib.parse import urlparse
 from vader.core import config, secrets
 from vader.core.http import HttpError, HttpGateway
 from vader.core.ocr import provider_factory
-from vader.core.ocr.assign import choose
+from vader.core.ocr.assign import ROLE_KEYS, ROLE_NAMES, choose
 
 #: 코어가 검증해 둔 서비스. `checked_on` 이 없으면 아직 이 앱에서 확인하지 못한 권장값이다.
 #: NVIDIA 는 2026-10-14 에 판단(JSON)·대화 도구 호출까지 확인했다 (gpt-oss-120b 는 2026-09-03 종료).
@@ -75,7 +75,35 @@ def view() -> dict:
                           "key_help": preset["key_help"], "is_default": False, "recommended": "",
                           "keyless": bool(preset.get("keyless")), "models": preset.get("models", [])})
     return {"cards": cards, "default": default if default in names else None,
-            "documents": _safe_choose("extract"), "thinking": _safe_choose("infer")}
+            "documents": _safe_choose("extract"), "thinking": _safe_choose("infer"),
+            "assigned": {role: _assigned(role, names) for role in ROLE_KEYS}}
+
+
+def _owner(role: str) -> str | None:
+    """설정에 적힌 담당 — 쓸 수 있는지는 보지 않는다. 맡긴 것, 없으면 그 업무를 할 수 있는 기본 AI. 끊어 멈춘 업무(False)는 빈 것."""
+    pinned = config.get("api." + ROLE_KEYS[role])
+    if pinned is False:
+        return None
+    if pinned:
+        return pinned
+    default = config.get("api.default")
+    factory = provider_factory(default) if default else None
+    if factory is not None and factory().supports(role):
+        return default
+    return None
+
+
+def _assigned(role: str, names: list[str]) -> str | None:
+    """그 업무를 맡은 AI — 사람이 맡긴 것, 없으면 기본 AI(문서 읽기는 기본 정책이 고른 것). 막혀 있어도 이름은 보인다."""
+    pinned = config.get("api." + ROLE_KEYS[role])
+    if pinned is False:
+        return None   # 맡긴 AI 를 끊었다 — 다시 고를 때까지 멈춤
+    if pinned in names:
+        return pinned
+    if role == "extract":
+        return _safe_choose("extract")
+    default = config.get("api.default")
+    return default if default in names else None
 
 
 def _card(name: str, default) -> dict:
@@ -105,6 +133,7 @@ def _card(name: str, default) -> dict:
             "can_add": state != "off" and not preset_is_sdk(name) and bool(block.get("base_url")),
             "key_help": (preset or {}).get("key_help", ""), "recommended": recommended, "keyless": _keyless(name),
             "documents": config.get("api.documents") == name, "can_default": state == "on" and _can_default(name),
+            "roles": [r for r in ROLE_KEYS if state == "on" and factory().supports(r) and (r == "extract" or _can_default(name))],
             "models": (preset or {}).get("models", []) if _keyless(name) else [],
             "usage": _usage(name) if state == "on" else None}
 
@@ -142,11 +171,13 @@ def label_for(name: str) -> str:
 
 # ── 바꾸기 ──
 
-def connect(name: str, key: str | None = None, model: str | None = None, guard=nullcontext) -> dict:
+def connect(name: str, key: str | None = None, model: str | None = None, guard=nullcontext, assign: bool = False) -> dict:
     """연결 확인을 통과하면 저장한다. 실패하면 새 설정은 남기지 않는다(이미 있던 AI 는 '조치 필요' 로 표시).
 
     `key` 가 없으면 이미 저장된 키로 다시 확인한다 — 모델을 바꾸거나 권장 모델로 옮길 때.
     `guard` 는 저장하는 짧은 순간을 감싼다 — 확인(네트워크) 동안 작업이 시작됐으면 저장을 막는다(화면이 넘긴다).
+    `assign` 은 사람이 [연결하고 빈 업무 맡기기] 를 눌렀을 때만 참 — 담당이 없는 업무 중 이 AI 가 할 수 있는 것만 맡긴다.
+    [연결만]·연결 확인은 어떤 업무도 가져가지 않는다 (마스터 2026-12-02 ux 합의, codex1 ux 회신 1 #1).
     """
     asked = model
     existing = config.get(f"api.providers.{name}")
@@ -168,10 +199,11 @@ def connect(name: str, key: str | None = None, model: str | None = None, guard=n
         block["model"] = model
         # 새 모델 확인이 실패하면 쓰던 모델을 덮지 않는다 — 같은 모델 재확인 실패만 '조치 필요' (codex1 지적)
         # 기본 AI(별)인 카드는 새 모델이 대화 확인까지 통과해야 바꾼다 — 별은 남고 대화만 깨지는 일이 없게
-        usable = result["ok"] and (result.get("chat") or config.get("api.default") != name)
+        usable = result["ok"] and (result.get("chat") or name not in (config.get("api.default"), config.get("api.infer"),
+                                                                        config.get("api.chat")))
         if usable or (existing is not None and model == existing.get("model")):
             with guard():
-                _save(name, block, None, documents=result["ok"])
+                _save(name, block, None, fill=assign and result["ok"], chat_ok=bool(result.get("chat")))
         return {**result, **view()}
     key = (key or "").strip() or None
     use_key = key or _stored_key(name)
@@ -196,7 +228,7 @@ def connect(name: str, key: str | None = None, model: str | None = None, guard=n
                 _save(name, block, None)
         return {**result, **view()}
     with guard():
-        _save(name, block, key, make_default=not config.get("api.default"))
+        _save(name, block, key, fill=assign)
     return {**result, **view()}
 
 
@@ -228,7 +260,7 @@ def add_model(source: str, model: str, guard=nullcontext) -> dict:
              "checked": {"ok": True, "at": datetime.now().isoformat(timespec="seconds"), "model": model, "message": ""}}
     with guard():
         _save(new, fresh, None)
-    return {**result, "message": f"{label_for(new)} 을(를) 더했어요. 쓰려면 별을 옮기세요.", **view()}
+    return {**result, "message": f"{label_for(new)} 을(를) 더했어요. 쓰려면 업무 칩을 누르세요.", **view()}
 
 
 def set_default(name: str) -> dict:
@@ -238,6 +270,22 @@ def set_default(name: str) -> dict:
         raise ChoiceError("연결된 AI 만 기본으로 고를 수 있습니다.")
     data = deepcopy(config.load())
     data.setdefault("api", {})["default"] = name
+    config._write(data)
+    return view()
+
+
+def assign(role: str, name: str) -> dict:
+    """업무 하나를 이 AI 에 맡긴다 (AI 연결의 업무 칩 — 한 번 누르면 바로). 한 업무는 한 AI, 한 AI 는 여러 업무."""
+    if role not in ROLE_KEYS:
+        raise ChoiceError(f"모르는 업무입니다: {role}")
+    if name not in _ai_providers() or not _has_key(name):
+        raise ChoiceError("연결된 AI 에만 업무를 맡길 수 있어요.")
+    if not provider_factory(name)().supports(role):
+        raise ChoiceError(f"이 AI 는 {ROLE_NAMES[role]}를 할 수 없어요.")
+    if role != "extract" and not _can_default(name):
+        raise ChoiceError("이 AI 는 대화 확인을 통과하지 않아 맡길 수 없어요. [연결 확인] 을 다시 눌러 보세요.")
+    data = deepcopy(config.load())
+    data.setdefault("api", {})[ROLE_KEYS[role]] = name
     config._write(data)
     return view()
 
@@ -257,10 +305,11 @@ def disconnect(name: str) -> dict:
     del api["providers"][name]
     if api.get("default") == name:
         api["default"] = None
-    if api.get("documents") == name:
-        # 사람이 끊었다 — 문서 읽기는 기본 정책(기본 AI → 문서를 읽는 연결된 AI)으로 돌아가고,
-        # 화면의 '문서 처리: …' 가 다음에 받을 AI 를 보여 준다. 막혔을 때 몰래 넘기는 것과는 다르다.
-        api["documents"] = None
+    for slot in ROLE_KEYS.values():
+        if api.get(slot) == name:
+            # 사람이 맡긴 AI 를 끊었다 — 그 업무는 다시 고를 때까지 멈춘다(False). 기본 AI 로 넘기려면 사람이 칩을 누른다
+            # (codex1 ux 회신 1 #2). 화면 요약에는 '없음' 으로 보인다.
+            api[slot] = False
     config._write(data)   # 설정이 먼저 — 새 호출이 이 AI 를 못 고르게 한 뒤 키를 지운다
     if last and secrets.available():
         secrets.delete(config.secret_name(conn))
@@ -272,6 +321,32 @@ def migrate() -> bool:
 
     기본 = 판단(infer) 첫 AI → 대화 첫 AI → 문서 제공자 순으로 있는 것. 문서 읽기는 정책이 알아서 고른다.
     """
+    moved = _migrate_roles()
+    _pin_documents()
+    return moved
+
+
+def _pin_documents() -> None:
+    """업무 칩 이전 (2026-12-02, 한 번만 — `api.jobs`). 기본 AI 가 문서를 못 읽어 정책이 다른 연결된 AI 로 넘기던 PC 는
+    그 AI 를 문서 담당으로 적어 둔다 — 업데이트 뒤에도 같은 AI 가 읽고, 앞으로 [연결만] 한 AI 는 문서를 받지 않는다 (codex1 ux 회신 2 #1)."""
+    if (config.get("api", {}) or {}).get("jobs"):
+        return
+    data = deepcopy(config.load())
+    api = data.setdefault("api", {})
+    default = api.get("default")
+    factory = provider_factory(default) if default else None
+    if api.get("documents") is None and factory is not None and not factory().supports("extract"):
+        # 옛 정책이 지금 실제로 고를 AI 만 — 기본 AI 가 있고, 설정 순서로 쓸 수 있는 첫 문서 AI. 못 고르면 비워 둔다 (codex1 ux 회신 3)
+        from vader.core.ocr.assign import _look
+        from vader.core.usage import UsageLedger
+        ledger = UsageLedger(config.data_dir() / "usage")
+        api["documents"] = next((n for n in (api.get("providers", {}) or {}) if n != default
+                                 and _look(n, ledger, "extract").usable), None)
+    api["jobs"] = 1
+    config._write(data)
+
+
+def _migrate_roles() -> bool:
     api = config.get("api", {}) or {}
     if "default" in api:
         return False
@@ -291,16 +366,14 @@ def migrate() -> bool:
 
 # ── 안쪽 ──
 
-def _save(name: str, block: dict, key: str | None, make_default: bool = False, documents: bool = False) -> None:
+def _save(name: str, block: dict, key: str | None, fill: bool = False, chat_ok: bool = True) -> None:
     """키 → 설정 순서로 쓰되, 설정 쓰기가 실패하면 키를 되돌린다 (codex1 지적)."""
     data = deepcopy(config.load())
     api = data.setdefault("api", {})
     api.setdefault("providers", {})[name] = block
     block.pop("api_key", None)
-    if make_default:
-        api["default"] = name
-    if documents:
-        api["documents"] = name
+    # 빈 업무만 — 저장된 배정으로 판단한다(한도·오류로 잠깐 못 쓰는 담당을 빈 것으로 보지 않는다). 카드를 쓰기 전에 본다
+    empty = [role for role in ROLE_KEYS if _owner(role) is None] if fill else []
     conn = block.get("connection") or name
     secret = config.secret_name(conn)
     if key is not None:   # 키가 바뀌면 같은 연결의 다른 모델은 '확인 전' 으로 — 옛 키로 한 확인이다
@@ -319,6 +392,13 @@ def _save(name: str, block: dict, key: str | None, make_default: bool = False, d
         if key is not None:
             secrets.put(secret, before) if before else secrets.delete(secret)
         raise
+    if empty:   # 카드가 설정에 들어간 뒤에야 무엇을 할 수 있는지 안다. 여기서 실패해도 키·카드는 맞게 남는다(업무만 '없음')
+        factory = provider_factory(name)()
+        jobs = [r for r in empty if factory.supports(r) and (r == "extract" or not _keyless(name) or chat_ok)]
+        for r in jobs:
+            api[ROLE_KEYS[r]] = name
+        if jobs:
+            config._write(data)
 
 
 def _check(name: str, base_url: str, model: str, api_key: str, timeout: float = 20) -> dict:
@@ -483,9 +563,9 @@ def _check_console(name: str, model: str) -> dict:
     if not isinstance(answer, str):
         return {"ok": False, "message": "답이 왔지만 읽을 수 없는 모양이에요."}
     if not provider.supports("chat"):
-        return {"ok": True, "message": "연결됐어요. 이제 문서 읽기를 맡아요."}
+        return {"ok": True, "message": "연결됐어요. 카드의 [문서 읽기] 를 누르면 문서 읽기를 맡아요."}
     try:   # 대화 길(도구 없는 글 답) 확인 — 통과해야 기본 AI(별)를 받을 수 있다
         provider.chat([{"role": "user", "content": TEST_PROMPT}])
     except OcrError as exc:
         return {"ok": True, "chat": False, "message": "문서 읽기는 연결됐지만 대화 확인에 실패했어요: " + _short(str(exc))}
-    return {"ok": True, "chat": True, "message": "연결됐어요. 문서 읽기를 맡고, ☆ 기본으로 를 누르면 대화도 맡아요."}
+    return {"ok": True, "chat": True, "message": "연결됐어요. 카드의 업무 칩을 누르면 그 업무를 맡아요."}

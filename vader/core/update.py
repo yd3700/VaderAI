@@ -9,14 +9,25 @@
 """
 from __future__ import annotations
 
-from threading import Thread
+import json
+import time
+from threading import Thread, Timer
 
+from vader import __version__
 from vader.core import config
 
 #: 업데이트 피드 서명 공개키(Ed25519 base64, `tools/update_sign.py`). 하나라도 있으면 피드의 releases.win.json 이
 #: 이 키로 서명돼 있고, 받을 패키지가 그 목록의 sha256 과 같을 때만 받는다 — 피드·저장소가 함께 털려도 막는다 (codex1 2026-11-20).
 UPDATE_KEYS: tuple[str, ...] = ("e3+sWaPhJPraSN5F/U5iVWPnySs+BJEOUAj+NUkV4xw=",)   # 마스터 2026-11-23
 MANIFEST = "releases.win.json"
+
+#: 창을 닫아 설치를 걸었다는 표시. 설치(Velopack, 1분쯤)가 도는 동안 다시 켠 옛 버전은 곧 Velopack 이 닫는다 —
+#: 그 창이 "확인 실패" 대신 "설치 중" 을 보이게 (마스터 2026-12-02 0.1.51 현장). 5분 지나거나 그 버전이 켜지면 지운다.
+APPLY_WINDOW = 300
+
+
+def _marker():
+    return config.HOME / "update-applying.json"   # 부를 때의 HOME — 시험이 HOME 을 바꾸면 따라간다
 
 _pending: tuple | None = None   # (UpdateManager, UpdateInfo) — 받아 두고 적용을 기다리는 것
 #: 화면이 읽는 상태. off · checking · downloading · ready · current · failed
@@ -44,6 +55,16 @@ def start() -> None:
     source = feed() if config.FROZEN else None
     if not UPDATE_KEYS or not config.auto_online():   # 꺼 두면 확인하지 않는다
         source = None   # 서명 키가 실린 판만 업데이트한다 — 피드 주소와 상관없이, 키 준비 전에는 끈다 (codex1 구현 2차 P1)
+    applying = _applying() if config.FROZEN else None   # 로컬 표시는 온라인 확인을 켰든 껐든 정리한다 (codex1 회신 2)
+    if applying:   # 기한이 지나도 이 창이 살아 있으면(설치가 안 걸렸으면) 그때 다시 본다 (codex1 회신 1)
+        _status.update(state="applying", version=applying[0])
+        timer = Timer(applying[1], start)
+        timer.daemon = True   # 앱이 꺼지는 것을 붙잡지 않는다
+        timer.start()
+        return
+    if _status.get("state") == "applying":
+        _status.clear()
+        _status.update(state="off")
     if source:
         _status.update(state="checking")
         Thread(target=_fetch, args=(source,), name="vader-update", daemon=True).start()
@@ -123,6 +144,31 @@ def verified_sha() -> str | None:
     return None
 
 
+def mark_applying() -> None:
+    """창이 닫혀 받아 둔 새 버전을 적용하러 갈 때 부른다. 못 적어도 업데이트는 그대로 간다."""
+    if _pending:
+        try:
+            _marker().write_text(json.dumps({"version": str(_pending[1].TargetFullRelease.Version), "at": time.time()}), encoding="utf-8")
+        except Exception:   # 안내용일 뿐 — 무슨 일이 있어도 설치를 막지 않는다
+            pass
+
+
+def _applying() -> tuple[str, float] | None:
+    """설치가 걸린 지 5분 안이고 지금이 아직 그 버전이 아니면 (그 버전, 남은 초). 아니면 표시를 지우고 None."""
+    try:
+        mark = json.loads(_marker().read_text(encoding="utf-8"))
+        version, age = str(mark["version"]), time.time() - float(mark["at"])
+    except Exception:   # 없거나 깨진 표시 — 무엇이든 무시하고 평소대로 확인한다 (codex1 회신 1: 아주 큰 수의 OverflowError)
+        version, age = "", APPLY_WINDOW
+    if version and version != __version__ and 0 <= age < APPLY_WINDOW:
+        return version, APPLY_WINDOW - age
+    try:
+        _marker().unlink(missing_ok=True)
+    except OSError:
+        pass
+    return None
+
+
 def apply_on_exit() -> None:
     """창이 닫힌 뒤 부른다. 이 프로세스가 끝나면 Velopack 이 교체한다 (다시 켜지 않는다)."""
     verified = verified_sha()
@@ -130,4 +176,5 @@ def apply_on_exit() -> None:
         manager = _pending[0]
         asset = manager.get_update_pending_restart()
         if asset and str(asset.SHA256).lower() == verified:
+            mark_applying()
             manager.wait_exit_then_apply_updates(asset, silent=True, restart=False)

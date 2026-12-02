@@ -438,6 +438,7 @@ def _list(con) -> list[dict]:
     out = []
     for p in con.execute("""SELECT p.*, (SELECT max(at) FROM messages m WHERE m.peer=p.account AND m.outgoing=0
             AND m.state='received' AND m.room IS NULL) AS last, (SELECT at FROM seen s WHERE s.account=p.account) AS seen,
+            (SELECT max(at) FROM messages m WHERE m.peer=p.account AND m.room IS NULL) AS active,
             (SELECT gid FROM group_members g WHERE g.account=p.account) AS grp FROM peers p
             WHERE p.state<>'ended' OR EXISTS (SELECT 1 FROM messages m WHERE m.peer=p.account AND m.room IS NULL)
             ORDER BY p.handle""").fetchall():   # 끝난 친구도 기록이 있으면 '지난 대화' 로 (codex1 3d P2-5)
@@ -445,6 +446,7 @@ def _list(con) -> list[dict]:
                     "ready": bool(p["ed"]), "verified": bool(p["ed"]) and p["verified_ed"] == p["ed"],
                     "changed": bool(p["verified_ed"]) and p["verified_ed"] != p["ed"],
                     "last": p["last"], "seen": p["seen"],   # 받은 시각·읽은 시각 — 화면이 '안 읽음' 을 정한다
+                    "active": p["active"],   # 보내고 받은 것 중 마지막 — 대화 목록 최근순 (2026-12-02, codex1 ux 의견 3)
                     "group": p["grp"],
                     "images": "image1" in (p["features"] or "").split(","),
                     "keywords": _keywords(con, p["account"])})

@@ -66,8 +66,9 @@ def test_verified_sha_only_for_signed_pending(monkeypatch):
     assert update.verified_sha() == "abc"
 
 
-def test_apply_on_exit_only_matching_cache(monkeypatch):
+def test_apply_on_exit_only_matching_cache(monkeypatch, tmp_path):
     """받아 둔 뒤 캐시 파일이 바뀌었으면 걸지 않는다 (codex1 업데이트 키 리뷰 2차)."""
+    monkeypatch.setattr(config, "HOME", tmp_path)
     applied = []
 
     class Manager:
@@ -118,3 +119,43 @@ def test_auto_online_off_stops_update_check_and_catalog_refresh(monkeypatch, tmp
     catalog_sync.refresh_if_due()
     assert started == ["vader-update", "catalog"]
     catalog_sync._running.release()                           # refresh_if_due 가 잡은 잠금 — 가짜 스레드는 풀지 않는다
+
+
+def test_a_window_opened_while_the_update_installs_says_installing(monkeypatch, tmp_path):
+    """창을 닫아 설치를 건 뒤 1분 안에 다시 켠 옛 버전은 곧 Velopack 이 닫는다 — 확인 실패 대신 설치 중 (마스터 2026-12-02)."""
+    marker = tmp_path / "update-applying.json"
+    now = [1000.0]
+    timers, fetched = [], []
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(update.time, "time", lambda: now[0])
+    monkeypatch.setattr(update, "__version__", "0.1.50")
+    monkeypatch.setattr(config, "FROZEN", True)
+    monkeypatch.setattr(config, "auto_online", lambda: True)
+    monkeypatch.setattr(update, "feed", lambda: "feed")
+    monkeypatch.setattr(update, "Timer", lambda seconds, fn: types.SimpleNamespace(start=lambda: timers.append((seconds, fn))))
+    monkeypatch.setattr(update, "Thread", lambda **kw: types.SimpleNamespace(start=lambda: fetched.append(kw["args"])))
+    monkeypatch.setattr(update, "_status", {"state": "off"})
+    monkeypatch.setattr(update, "_pending", None)
+    update.mark_applying()
+    assert not marker.exists()                            # 받아 둔 게 없으면 표시하지 않는다
+    monkeypatch.setattr(update, "_pending", (None, types.SimpleNamespace(TargetFullRelease=types.SimpleNamespace(Version="0.1.51"))))
+    update.mark_applying()
+    now[0] += 60
+    update.start()
+    assert update.status() == {"state": "applying", "version": "0.1.51"} and fetched == []
+    assert timers == [(240.0, update.start)]              # 남은 기한 뒤에 다시 본다
+    now[0] += 240                                         # 설치가 안 걸려 이 창이 살아 있다 — 기한이 지났다
+    timers[0][1]()
+    assert update.status()["state"] == "checking" and fetched == [("feed",)] and not marker.exists()
+    update.mark_applying()
+    update.start()
+    monkeypatch.setattr(config, "auto_online", lambda: False)   # 안내 중에 온라인 확인을 껐다 — 안내는 기한에 끝나고 확인은 안 한다
+    now[0] += 300
+    timers[-1][1]()
+    assert update.status() == {"state": "off"} and fetched == [("feed",)] and not marker.exists()
+    update.mark_applying()
+    monkeypatch.setattr(update, "__version__", "0.1.51")  # 설치가 끝나 새 버전으로 켜졌다
+    assert update._applying() is None and not marker.exists()
+    for broken in ('{"version": "0.1.52", "at": 0}', "[1]", '{"version": "0.1.52", "at": 1' + "0" * 400 + "}"):
+        marker.write_text(broken, encoding="utf-8")
+        assert update._applying() is None and not marker.exists()   # 오래되거나 깨진 표시는 버리고 평소대로

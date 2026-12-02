@@ -274,13 +274,9 @@ footer span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowra
 .ai-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .ai-svc{padding:14px;border-radius:12px;border:1px solid #ffffff12;background:#ffffff05;display:flex;flex-direction:column;gap:8px;min-width:0}
 .ai-svc.on{border-color:#74dfbb33}.ai-svc.fix{border-color:#ffb35d55}.ai-svc.off{background:none}
-.ai-svc.default{border-color:#74dfbb88;background:#74dfbb08}
 .ai-svc-head{display:flex;align-items:center;gap:8px}
 .ai-svc-name{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .ai-svc-name strong{font-size:15px}.ai-svc-name small{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ai-star{border:0;background:none;padding:2px 6px;border-radius:6px;font-size:12px;color:var(--muted);white-space:nowrap}
-button.ai-star:hover{color:var(--amber);background:#ffb35d14}
-.ai-star.on{color:var(--amber);font-weight:600}
 .ai-can{margin:0;font-size:12px;color:#c3ccd8}
 .ai-form{display:flex;gap:8px}.ai-form input{flex:1;min-width:0}
 .ai-advanced summary{width:auto;max-width:none;margin:4px 0 0;font-size:12px;color:var(--muted)}
@@ -315,3 +311,13 @@ textarea:focus-visible,select:focus-visible,input:not([type=checkbox]):not([type
 .screen-ask{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0 0 14px}.screen-ask dt{color:#afbdce;font-size:13px}.screen-ask dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}.screen-ask [hidden]{display:none}
 .plan-steps{margin:0 0 14px;padding-left:22px;font-size:14px}.plan-steps li{margin:4px 0;overflow-wrap:anywhere;white-space:pre-wrap}
 .plan-bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:12px;align-items:center;padding:8px 12px;border:1px solid var(--line-strong,#435166);border-radius:10px;background:var(--surface,#0d131e);z-index:50;max-width:calc(100vw - 32px)}.plan-bar[hidden]{display:none}
+
+/* 업무 칩 (마스터 2026-12-02) — 연결된 카드마다, 한 번 누르면 그 업무를 이 AI 에 */
+.ai-jobs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
+.ai-job{display:inline-flex;align-items:center;gap:4px;padding:5px 11px;border:1px solid var(--line);border-radius:999px;background:none;color:var(--muted);font:inherit;font-size:12px;cursor:pointer}
+.ai-job:hover{color:var(--text);border-color:#687386}
+.ai-job.on{color:#74dfbb;border-color:#74dfbb88;background:#74dfbb10;cursor:default}
+.ai-job svg{width:13px;height:13px}
+.ai-job:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+/* 처음 연결 — 키 칸은 한 줄 다 쓰고 [연결하고 빈 업무 맡기기] [연결만] 은 그 아래 */
+.ai-form:has([data-assign]){flex-wrap:wrap}.ai-form:has([data-assign]) input{flex:1 1 100%}

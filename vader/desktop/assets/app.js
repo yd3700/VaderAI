@@ -602,10 +602,12 @@ async function watchUpdate() {
  let u;try{u=await api('update_status');}catch(e){setTimeout(watchUpdate,5000);return;}
  const el=$('#updateStatus'),v=u.version?' v'+u.version:'';
  const text={downloading:'새 버전'+v+' 받는 중'+(u.progress?' '+u.progress+'%':'')+' · 끝나기 전에 닫으면 다음에 다시 받아요',
-  ready:VaderI18n.t('새 버전{0} 준비됨 · 창을 닫으면 바뀌어요',v),failed:'업데이트 확인 실패 · 다음 실행 때 다시 시도해요'}[u.state];
+  ready:VaderI18n.t('새 버전{0} 준비됨 · 창을 닫으면 1분쯤 설치해요',v),
+  applying:VaderI18n.t('새 버전{0} 설치 중 · 이 창은 곧 닫혀요. 1분 뒤 다시 켜 주세요',v),
+  failed:'업데이트를 확인하지 못했어요 · 다음 실행 때 다시 해 볼게요'}[u.state];
  el.hidden=!text;el.textContent=text||'';el.className='update-status '+u.state;el.title=u.state==='failed'?(u.error||''):'';
- if(u.state==='ready')toast(VaderI18n.t('새 버전{0}을 받았어요. 작업이 없을 때 창을 닫으면 새 버전으로 바뀌어요.',v));
- if(['checking','downloading'].includes(u.state))setTimeout(watchUpdate,2000);
+ if(u.state==='ready')toast(VaderI18n.t('새 버전{0}을 받았어요. 작업이 없을 때 창을 닫으면 1분쯤 설치해요. 1분 뒤 다시 켜 주세요.',v));
+ if(['checking','downloading','applying'].includes(u.state))setTimeout(watchUpdate,2000);   // 설치 중 표시가 끝나면 다시 확인한 결과로
 }
 // 목록 안내 — 작업 중에도 회수가 화면에 닿게 몇 초마다 따로 묻는다. 바뀌었을 때만 다시 그린다.
 async function watchCatalog() {
@@ -922,7 +924,8 @@ const md=s=>s.slice(5,10).replace('-','/');
 async function loadTodos(quiet) {
  // 메인 그래프에도 할 일이 서므로 늘 읽는다. 날짜가 바뀌어도 '오늘/다음' 을 다시 나눈다
  try{const cs=await api('todo_list'),day=ymd(new Date()),next=JSON.stringify(cs)+day;state.todoError='';
-  if(state.todoAiTarget===undefined){state.todoAiTarget='';api('todo_ai_target').then(t=>{state.todoAiTarget=t?.label||'';if(state.page==='todo')render();}).catch(()=>{});}   // 보내는 곳 — 보내기 전에 보이게
+  if(state.todoAiTarget===undefined){state.todoAiTarget='';state.todoAiId=null;   // 보내는 곳 — 보내기 전에 보이게. 확정 전에는 AI 버튼을 잠근다 (codex1 ux 회신 1 #3)
+   api('todo_ai_target').then(t=>{state.todoAiTarget=t?.label||'';state.todoAiId=t?.id||'';if(state.page==='todo')render();}).catch(()=>{state.todoAiId='';if(state.page==='todo')render();});}
   const links=await api('todo_runes').catch(()=>state.todoRunes||{}),lk=JSON.stringify(links);if(lk!==loadTodos.links){loadTodos.links=lk;state.todoRunes=links;if(state.page==='todo')render();}
   if(next!==loadTodos.last){loadTodos.last=next;state.todos=cs;todoBadge();if((state.page==='todo'&&!dragCard)||state.page==='core')render();}}   // 끄는 중엔 다시 그리지 않는다
  catch(e){state.todoError=e.message;if(state.page==='todo')render();}
@@ -1006,18 +1009,25 @@ function todoMemberPick() {
 try{state.todoMember=localStorage.getItem('vader.todoMember')||'';}catch{}
 document.addEventListener('change',e=>{if(e.target.id==='todoMember'){state.todoMember=e.target.value;try{localStorage.setItem('vader.todoMember',state.todoMember);}catch{}render();$('#todoMember')?.focus();}});
 function todoMoreIcon(){return '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>';}
+// AI 로 가는 것 — ⓘ 와 [저장·전송 안내] 가 같은 문장을 쓴다 (codex1·anti1 합의 2026-12-02)
+function todoSendNote(ai){return T('[비서에게 묻기]를 누르면 적은 말과 열린 할 일(제목·날짜·알림 시각)을 {0}로 보내요. 허용한 대화에서 내가 보낸 글도 함께 보내요. 1:1에서 두 사람 모두 ‘받은 글도 함께’를 켜면, 둘 다 켠 뒤에 받은 글도 포함해요. [룬 추천]을 누를 때만 설치된 룬 이름을 더 보내요. 그 밖의 받은 글과 완료 기록은 보내지 않아요.','<b data-raw>'+esc(ai)+'</b>');}
 function todoView() {
  const cs=state.todos,now=new Date(),today=ymd(now),due=state.todoDraft?.due||today,tab=state.todoTab||'today';
  if(cs==null)return '<section class="scene todo"><h1>할 일</h1>'+(state.todoError?'<p class="ai-bad">'+esc(state.todoError)+'</p>':'<p class="muted">불러오는 중…</p>')+'</section>';
  const open=cs.filter(c=>c.state==='open'),done=cs.filter(c=>c.state==='done'),groups={today:open.filter(c=>c.due<=today||c.ringing),next:open.filter(c=>c.due>today&&!c.ringing),all:open},shown=groups[tab]||groups.today;
- const form='<form class="todo-add" id="todoAdd">'+icon('plus')+'<label class="sr-only" for="todoTitle">할 일</label><input id="todoTitle" maxlength="500" placeholder="할 일을 적고 Enter" autocomplete="off" value="'+esc(state.todoDraft?.title||'')+'"><label class="todo-date"><span id="todoDateLabel">'+(due===today?'오늘':md(due))+'</span><input id="todoDue" aria-label="할 일 날짜" type="date" required value="'+esc(due)+'"></label><button type="submit" class="button primary">추가</button><button type="button" class="button ghost todo-ask" data-action="todoAsk"'+(todoAsk.busy?' disabled':'')+'>'+icon('chat')+'<span>'+(todoAsk.busy?'묻는 중…':'비서에게 묻기')+'</span></button>'
-  +(Object.keys(taskRunes).length?'<button type="button" class="button ghost todo-ask" data-action="todoAsk" data-runes="1"'+(todoAsk.busy?' disabled':'')+' title="'+esc(T('설치된 룬 이름을 {0} 로 보내 카드에 맞는 룬을 추천받아요',state.todoAiTarget||T('연결된 AI')))+'">'+icon('match')+'<span>'+T('룬 추천')+'</span></button>':'')+'</form>';
+ const ai=state.todoAiTarget||T(state.todoAiId===''?'AI 없음':'확인 중…'),busy=todoAsk.busy||!state.todoAiId?' disabled':'';
+ // 맨 아래 고정 입력 (마스터 2026-12-02, codex1·anti1 합의) — 1줄 이 PC 에 추가, 2줄 AI 로 보내는 버튼(받는 AI 이름) + ⓘ
+ const form='<div class="todo-dock"><form class="todo-add" id="todoAdd">'+icon('plus')+'<label class="sr-only" for="todoTitle">할 일</label><input id="todoTitle" maxlength="500" placeholder="할 일을 적고 Enter" autocomplete="off" value="'+esc(state.todoDraft?.title||'')+'"><label class="todo-date"><span id="todoDateLabel">'+(due===today?'오늘':md(due))+'</span><input id="todoDue" aria-label="할 일 날짜" type="date" required value="'+esc(due)+'"></label><button type="submit" class="button primary">추가</button></form>'
+  +'<div class="todo-ai"><button type="button" class="button ghost todo-ask" data-action="todoAsk"'+busy+'>'+icon('chat')+'<span>'+(todoAsk.busy?T('묻는 중…'):T('비서에게 묻기 · {0}','<b data-raw>'+esc(ai)+'</b>'))+'</span></button>'
+  +(Object.keys(taskRunes).length?'<button type="button" class="button ghost todo-ask" data-action="todoAsk" data-runes="1"'+busy+'>'+icon('match')+'<span>'+T('룬 추천')+'</span></button>':'')
+  +'<span class="todo-tip"><span class="muted">'+T('Enter로 이 PC에 추가')+'</span><button type="button" class="info-tip" aria-label="'+T('AI에 보내는 내용')+'" aria-expanded="'+!!state.todoTip+'" aria-controls="todoTipText">'+icon('notice')+'</button>'
+  +'<span id="todoTipText" class="info-pop" role="tooltip"'+(state.todoTip?'':' hidden')+'>'+todoSendNote(ai)+'</span></span></div></div>';
  return '<section class="scene todo"><div class="todo-heading"><div><h1>할 일</h1><p class="todo-today">'+now.toLocaleDateString(VaderI18n.lang==='en'?'en-US':'ko-KR',{month:'long',day:'numeric',weekday:'long'})+'</p></div><div class="todo-tools"><details class="todo-menu"><summary aria-label="할 일 화면 더보기">'+todoMoreIcon()+'</summary><div class="todo-menu-items"><button type="button" data-action="phoneOpen">폰에서 보기</button><button type="button" data-action="todoPrivacy">저장·전송 안내</button></div></details></div></div>'
-  +'<div class="todo-bar"><nav class="todo-tabs" aria-label="할 일 목록">'+[['today','오늘'],['next','예정'],['all','전체'],['archive','완료 기록']].map(([k,label])=>'<button id="todo-tab-'+k+'" type="button" data-action="todoTab" data-tab="'+k+'" aria-pressed="'+(tab===k)+'">'+label+(groups[k]?' <span>'+groups[k].length+'</span>':'')+'</button>').join('')+'</nav>'+todoMemberPick()+'</div>'
+  +'<div class="todo-bar"><nav class="todo-tabs" aria-label="할 일 목록">'+[['today','오늘'],['next','예정'],['all','전체'],['archive','완료 기록']].map(([k,label])=>'<button id="todo-tab-'+k+'" type="button" data-action="todoTab" data-tab="'+k+'" aria-pressed="'+(tab===k)+'">'+label+(groups[k]?' <span>'+groups[k].length+'</span>':'')+'</button>').join('')+'</nav>'+todoMemberPick()+'</div><div class="todo-body">'
   +(state.todoError?'<p class="ai-bad" role="alert">'+esc(state.todoError)+'</p>':'')
-  +(tab==='archive'?archiveView():(shown.length?'<ul class="todo-list" aria-label="'+T('{0} 할 일',T({today:'오늘',next:'예정',all:'전체'}[tab]))+'">'+shown.map(todoCard).join('')+'</ul>':'<p class="muted todo-empty">'+(tab==='next'?'예정된 할 일이 없어요.':open.length?'오늘 할 일을 모두 마쳤어요.':'할 일이 없어요. 위 칸에 적고 Enter 를 누르세요.')+'</p>')
+  +(tab==='archive'?archiveView():(shown.length?'<ul class="todo-list" aria-label="'+T('{0} 할 일',T({today:'오늘',next:'예정',all:'전체'}[tab]))+'">'+shown.map(todoCard).join('')+'</ul>':'<p class="muted todo-empty">'+(tab==='next'?'예정된 할 일이 없어요.':open.length?'오늘 할 일을 모두 마쳤어요.':'할 일이 없어요. 아래 칸에 적고 Enter 를 누르세요.')+'</p>')
   +'<details id="todoCompleted" class="todo-completed"'+(state.todoCompleted?' open':'')+'><summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>오늘 완료 <span>'+done.length+'</span></summary>'+(done.length?'<ul class="todo-list">'+done.map(todoCard).join('')+'</ul>':'<p class="muted">아직 완료한 일이 없어요.</p>')+'</details>')
-  +todoFeedView()+form+'<p class="muted todo-note">'+T('Enter 는 이 PC 에만 추가해요. [비서에게 묻기]를 누르면 적은 말, 열린 할 일(제목·날짜·알림 시각), 메신저에서 켠 대화의 내가 보낸 글을 {0} 로 보내요. [룬 추천]은 설치된 룬 이름도 함께 보내요. 받은 글과 끝낸 기록은 보내지 않아요.','<b data-raw>'+esc(state.todoAiTarget||T('연결된 AI'))+'</b>')+'</p></section>';
+  +todoFeedView()+'</div>'+form+'</section>';
 }
 // 세부 포스트잇 (마스터 요청 2026-11-18) — 카드 제목을 누르면 열린다. 적는 칸 + 하위 항목. 항목을 누르면 그 안으로(드릴다운),
 // 위 경로를 누르면 밖으로(드릴업). 3단까지. 적은 내용은 손을 멈추면 저장한다 — 다시 그리지 않아 적던 자리가 그대로다.
@@ -1101,9 +1111,9 @@ function todoFeedView() {
 async function todoAsk(a) {
  // [룬 추천] — 이 버튼을 누른 요청에만 설치된 룬 이름이 간다 (codex1 next4 ④). 비어 있으면 기본 물음
  const runes=!!a?.dataset?.runes,t=$('#todoTitle'),q=t?.value.trim()||(runes?T('열린 할 일에 맞는 룬을 추천해줘'):'');
- if(!q||todoAsk.busy||todoAdd.busy)return;
+ if(!q||todoAsk.busy||todoAdd.busy||!state.todoAiId)return;
  const turn={q,busy:true,done:[]};state.todoFeed=[...(state.todoFeed||[]),turn].slice(-20);todoAsk.busy=true;render();
- try{turn.plan=await api('todo_propose',{text:turn.q,runes});const now=$('#todoTitle');   // 실패하면 적은 말은 입력창에 남는다
+ try{turn.plan=await api('todo_propose',{text:turn.q,runes,expect:state.todoAiId});const now=$('#todoTitle');   // 실패하면 적은 말은 입력창에 남는다
   if(now&&now.value.trim()===turn.q){now.value='';state.todoDraft={...state.todoDraft,title:''};}}   // 기다리는 사이 새로 적은 말·고른 날짜는 그대로 (비서 회신 2 P2-2)
  catch(e){turn.error=e.message;}
  finally{turn.busy=false;todoAsk.busy=false;render();$('#todoTitle')?.focus();}
@@ -1124,6 +1134,17 @@ async function todoAdd() {
  finally{todoAdd.busy=false;const now=$('#todoTitle');if(now){now.disabled=false;if(ok)now.value='';now.focus();}}
  if(ok)await loadTodos();
 }
+// 느낌표 안내 — 올리거나 포커스하면 보이고, 누르면 고정, Esc·바깥을 누르면 닫는다 (hover 만으로는 터치·키보드가 못 본다)
+function infoTip(b,show){const pop=b&&document.getElementById(b.getAttribute('aria-controls'));if(!pop)return;pop.hidden=!show;b.setAttribute('aria-expanded',String(show));}
+document.addEventListener('mouseover',e=>{const b=e.target.closest?.('.info-tip');if(b)infoTip(b,true);});
+document.addEventListener('mouseout',e=>{const b=e.target.closest?.('.info-tip');if(b&&!state.todoTip&&document.activeElement!==b)infoTip(b,false);});
+document.addEventListener('focusin',e=>{if(e.target.matches?.('.info-tip'))infoTip(e.target,true);});
+document.addEventListener('focusout',e=>{if(e.target.matches?.('.info-tip')&&!state.todoTip)infoTip(e.target,false);});
+document.addEventListener('click',e=>{const b=e.target.closest?.('.info-tip');
+ if(b){state.todoTip=!state.todoTip;infoTip(b,state.todoTip||document.activeElement===b);return;}
+ if(state.todoTip&&!e.target.closest?.('.info-pop')){state.todoTip=false;document.querySelectorAll('.info-tip').forEach(x=>infoTip(x,false));}});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const open=[...document.querySelectorAll('.info-tip[aria-expanded="true"]')];
+ if(open.length){state.todoTip=false;open.forEach(x=>infoTip(x,false));e.stopPropagation();}},true);
 document.addEventListener('input',e=>{if(e.target.id==='todoTitle'||e.target.id==='todoDue'){state.todoDraft={title:$('#todoTitle').value,due:$('#todoDue').value};$('#todoDateLabel').textContent=state.todoDraft.due===ymd(new Date())?'오늘':state.todoDraft.due?md(state.todoDraft.due):'날짜';}});   // 목록이 다시 그려져도 적던 것은 남는다
 document.addEventListener('toggle',e=>{if(e.target.id==='todoCompleted'&&e.target.isConnected)state.todoCompleted=e.target.open;},true);
 document.addEventListener('click',e=>{document.querySelectorAll('.todo-menu[open]').forEach(menu=>{if(!menu.contains(e.target)||e.target.closest('button'))menu.open=false;});});
@@ -1351,8 +1372,9 @@ async function confirmUninstall() {
  try{catalog(await api('uninstall',{rune_id:r.id}));$('#settingsDialog').close();render();toast(r.name+' 제거했어요.');}
  catch(err){dialogError(err.message);}
 }
-// ── AI 연결 — Orca 에이전트처럼: 서비스 카드에 키를 넣으면 연결, 별 하나가 기본 AI (마스터 결정 2026-10-14) ──
-// 역할 배정 화면은 없다 — 어느 일에 무엇을 쓸지는 코어가 정한다(기본 AI, 문서 읽기만 문서를 읽는 AI).
+// ── AI 연결 — Orca 에이전트처럼: 서비스 카드에 키를 넣으면 연결 (마스터 결정 2026-10-14) ──
+// 업무 칩 (마스터 2026-12-02, codex1·anti1 합의) — 연결된 카드마다 [문서 읽기] [룬 판단] [대화·비서], 한 번 누르면 그 업무를 맡긴다.
+// 별(기본 AI)은 없앴다. 맡긴 적 없는 업무는 예전 기본 AI 가 그대로 맡는다 — 업데이트 직후 동작이 바뀌지 않게.
 let aiv=null,aiOpen=null,aiMsg={},aiArmed=null,aiAddForm={src:'',model:''};
 const AI_STATE={on:['연결됨','good'],fix:['조치 필요','warn'],off:['미연결','idle']};
 async function openAssignments() {aiv=await api('ai_choice');aiv.clients=await api('client_status').catch(()=>[]);aiMsg={};aiAddForm={src:'',model:''};aiArmed=null;aiOpen=aiv.cards.some(c=>c.state!=='off')?null:aiv.cards[0]?.id;renderAi();}
@@ -1371,15 +1393,22 @@ function aiUsage(u) {
  return '<p class="small muted ai-usage">'+T('사용량')+' '+parts.join(' / ')+(ago!=null?' · '+T('마지막 호출 기준 {0}분 전',ago):'')+(u.note?' · '+T(u.note):'')+'</p>';
 }
 function renderAi() {
- state.todoAiTarget=undefined;window.VaderMessenger?.aiChanged?.();   // 기본 AI 가 바뀌었을 수 있다 — 할 일 안내·메신저 스위치의 '보내는 곳' 을 다시 읽는다
+ state.todoAiTarget=undefined;state.todoAiId=null;window.VaderMessenger?.aiChanged?.();   // 기본 AI 가 바뀌었을 수 있다 — 할 일 안내·메신저 스위치의 '보내는 곳' 을 다시 읽는다
  window.VaderChat?.sync();   // AI 를 붙이거나 떼면 어느 화면에서든 대화 서랍이 바로 따라간다 (codex1 P2-3)
  const name=id=>aiv.cards.find(c=>c.id===id)?.label||id;
- const route=aiv.thinking?'<p class="ai-route"><span>판단·대화</span><b>'+esc(name(aiv.thinking))+'</b>'+(aiv.documents&&aiv.documents!==aiv.thinking?'<span>문서 처리</span><b>'+esc(name(aiv.documents))+'</b>':'')+'</p>'
-  :'<p class="ai-route empty">'+icon('info')+'<span>'+(aiv.default?esc(name(aiv.default))+' (기본 AI) 를 지금 쓸 수 없어요. 아래 카드에서 조치하세요.':aiv.cards.some(c=>c.state==='on')?'기본 AI 가 없어요. 쓸 카드에서 ☆ 기본으로 를 눌러 고르세요.':'아직 쓸 AI 가 없어요. 아래에서 서비스 하나에 키를 넣어 연결하세요. AI 가 필요 없는 룬은 지금도 쓸 수 있어요.')+'</span></p>';
+ const JOBS=[['extract','문서 읽기'],['infer','룬 판단'],['chat','대화·비서']],who=r=>aiv.assigned?.[r];
+ const route=aiv.cards.some(c=>c.state==='on')?'<p class="ai-route">'+JOBS.map(([r,l])=>'<span>'+T(l)+'</span><b>'+(who(r)?esc(name(who(r))):T('없음'))+'</b>').join('')+'</p>'
+  :'<p class="ai-route empty">'+icon('info')+'<span>아직 쓸 AI 가 없어요. 아래에서 서비스 하나에 키를 넣어 연결하세요. AI 가 필요 없는 룬은 지금도 쓸 수 있어요.</span></p>';
+ // 업무 칩 — 누르기 전에 'Gemini → Claude' 처럼 옮겨 갈 방향을 title·이름에 (터치는 위 요약 줄로 안다)
+ const jobs=c=>c.state!=='on'||!c.roles?.length?'':'<div class="ai-jobs" role="group" aria-label="'+T('맡은 업무')+'">'+JOBS.filter(([r])=>c.roles.includes(r)).map(([r,l])=>{
+   const on=who(r)===c.id,from=who(r)?name(who(r)):T('없음'),move=T('{0} → {1}',from,c.label);
+   return '<button type="button" class="ai-job'+(on?' on':'')+'" data-chip="'+r+':'+esc(c.id)+'" aria-pressed="'+on+'"'+(on?' aria-disabled="true"':' data-action="aiAssign" data-role="'+r+'" data-id="'+esc(c.id)+'" title="'+esc(move)+'" aria-label="'+esc(T(l)+' · '+move)+'"')+'>'+(on?icon('confirm'):'')+T(l)+'</button>';}).join('')+'</div>';
  const cards=aiv.cards.map(c=>{
   const [st,tone]=AI_STATE[c.state], open=aiOpen===c.id, m=aiMsg[c.id];
-  const star=(c.keyless&&c.documents?'<span class="ai-star on" title="문서 읽기를 맡은 AI">문서 담당</span>':'')+(c.is_default?'<span class="ai-star on" title="기본 AI">★ 기본</span>':c.state==='on'&&(!c.keyless||c.can_default)?('<button type="button" class="ai-star" data-action="aiDefault" data-id="'+esc(c.id)+'">☆ 기본으로</button>'):'');
-  const keyForm=(label)=>c.keyless?'<div class="ai-form">'+button('aiCheck',label==='연결'?'연결 확인':label,'link','primary').replace('data-action="aiCheck"','data-action="aiCheck" data-id="'+esc(c.id)+'"')+'</div>'+(c.key_help?'<p class="small muted">'+esc(c.key_help)+'</p>':''):'<div class="ai-form"><label class="sr-only" for="k-'+esc(c.id)+'">'+esc(c.service)+' 키</label><input id="k-'+esc(c.id)+'" type="password" data-ai-key="'+esc(c.id)+'" placeholder="API 키" autocomplete="off" spellcheck="false">'+button('aiConnect',label,'link','primary').replace('data-action="aiConnect"','data-action="aiConnect" data-id="'+esc(c.id)+'"')+'</div>'+(c.key_help?'<p class="small muted">'+esc(c.key_help)+'</p>':'');
+  // 처음 연결: [연결하고 빈 업무 맡기기] (담당 없는 업무만) / [연결만] (키만) — 이미 연결된 카드의 다시 확인은 업무를 안 건드린다
+  const go=(act,label)=>label==='연결'?button(act,'연결하고 빈 업무 맡기기','link','primary').replace('data-action="'+act+'"','data-action="'+act+'" data-assign="1" data-id="'+esc(c.id)+'"')+button(act,'연결만','link','ghost').replace('data-action="'+act+'"','data-action="'+act+'" data-id="'+esc(c.id)+'"')
+   :button(act,label,'link','primary').replace('data-action="'+act+'"','data-action="'+act+'" data-id="'+esc(c.id)+'"');
+  const keyForm=(label)=>c.keyless?'<div class="ai-form">'+go('aiCheck',label)+'</div>'+(c.key_help?'<p class="small muted">'+esc(c.key_help)+'</p>':''):'<div class="ai-form"><label class="sr-only" for="k-'+esc(c.id)+'">'+esc(c.service)+' 키</label><input id="k-'+esc(c.id)+'" type="password" data-ai-key="'+esc(c.id)+'" placeholder="API 키" autocomplete="off" spellcheck="false">'+go('aiConnect',label)+'</div>'+(c.key_help?'<p class="small muted">'+esc(c.key_help)+'</p>':'');
   // 터미널 AI (2026-11-19) — 설치 안 됐으면 [설치], 로그인이 필요하면 [로그인] (제작소 개발 모드와 같은 흐름)
   const cl=c.keyless?(aiv.clients||[]).find(x=>x.id===c.id.replace('_console','')):null;
   const needLogin=c.keyless&&/로그인/.test((m&&m.text||'')+' '+(c.state==='fix'?c.state_text:''));
@@ -1392,13 +1421,13 @@ function renderAi() {
    ?(open?keyForm('연결'):button('aiOpenCard','연결하기','arrow','ghost').replace('data-action="aiOpenCard"','data-action="aiOpenCard" data-id="'+esc(c.id)+'"'))
    :(c.recommended&&c.state==='fix'?button('aiRecommend','권장 모델로 연결 확인','link','primary').replace('data-action="aiRecommend"','data-action="aiRecommend" data-id="'+esc(c.id)+'"')+'<p class="small muted">권장: '+esc(c.recommended)+'</p>':'')
     +'<details class="ai-advanced"'+(open?' open':'')+'><summary>고급</summary><div class="settings-field"><label for="m-'+esc(c.id)+'">모델</label><div><input id="m-'+esc(c.id)+'" data-ai-model="'+esc(c.id)+'" value="'+esc(c.model)+'" autocomplete="off" spellcheck="false"'+(c.models?.length?' list="ml-'+esc(c.id)+'" placeholder="'+T('비우면 프로그램 기본값')+'"':'')+'>'+(c.models?.length?'<datalist id="ml-'+esc(c.id)+'">'+c.models.map(x=>'<option value="'+esc(x)+'">').join('')+'</datalist>':'')+''+button('aiCheck','연결 확인','link','ghost').replace('data-action="aiCheck"','data-action="aiCheck" data-id="'+esc(c.id)+'"')+'</div></div><p class="small muted">키 바꾸기'+(c.shared>1?' — 이 키를 쓰는 모델 '+c.shared+'개에 함께 적용돼요':'')+'</p>'+(c.keyless?'':keyForm('새 키로 연결'))+'<button type="button" class="text-button danger" data-action="aiDisconnect" data-id="'+esc(c.id)+'">'+(c.shared>1?(aiArmed===c.id?'한 번 더 누르면 이 모델을 지워요 (키는 남아요)':'이 모델 지우기'):(aiArmed===c.id?'한 번 더 누르면 연결을 끊어요':'연결 끊기'))+'</button></details>');
-  return (c.keyless?'\u0001':'')+'<article class="ai-svc '+c.state+(c.is_default?' default':'')+'"><div class="ai-svc-head"><span class="ai-svc-name"><strong>'+esc(c.service)+'</strong><small>'+(c.state==='off'?'':esc(c.model))+'</small></span>'+star+'<span class="chip '+tone+'">'+st+'</span>'+(AI_NOTICE[c.id]?aiNotice(c.id):'')+'</div><p class="ai-can">'+esc(c.id==='agy_console'?T('설치 · 로그인 · 룬 만들기'):c.can.map(x=>T(x)).join(' · '))+'</p>'+(c.state==='fix'?'<p class="small ai-bad">'+esc(c.state_text)+'</p>':c.state==='on'?'<p class="small muted">'+esc(c.state_text)+'</p>':'')+aiUsage(c.usage)+body+(m?'<p class="small '+(m.ok?'ai-ok':m.ok===false?'ai-bad':'muted')+'" role="status">'+esc(m.text)+'</p>':'')+'</article>';
+  return (c.keyless?'\u0001':'')+'<article class="ai-svc '+c.state+'"><div class="ai-svc-head"><span class="ai-svc-name"><strong>'+esc(c.service)+'</strong><small>'+(c.state==='off'?'':esc(c.model))+'</small></span><span class="chip '+tone+'">'+st+'</span>'+(AI_NOTICE[c.id]?aiNotice(c.id):'')+'</div>'+(c.state==='on'&&c.roles?.length?'':'<p class="ai-can">'+esc(c.id==='agy_console'?T('설치 · 로그인 · 룬 만들기'):c.can.map(x=>T(x)).join(' · '))+'</p>')+(c.state==='fix'?'<p class="small ai-bad">'+esc(c.state_text)+'</p>':c.state==='on'?'<p class="small muted">'+esc(c.state_text)+'</p>':'')+aiUsage(c.usage)+jobs(c)+body+(m?'<p class="small '+(m.ok?'ai-ok':m.ok===false?'ai-bad':'muted')+'" role="status">'+esc(m.text)+'</p>':'')+'</article>';
  });
  // 터미널 AI(이 PC 에 로그인된 프로그램, 키 없음) / API AI(키) 를 나눠 보인다 (마스터 2026-11-19)
  const term=cards.filter(x=>x.startsWith('\u0001')).map(x=>x.slice(1)).join(''),apis=cards.filter(x=>!x.startsWith('\u0001')).join('')+aiAddCard();
  const cardsHtml='<h3 class="ai-section">터미널 AI <small>이 PC 에 설치·로그인된 프로그램 · 키 없이 문서 읽기·대화</small></h3><div class="ai-grid">'+term+'</div>'
   +'<h3 class="ai-section">API AI <small>키를 넣어 연결 · 판단·대화·문서 읽기</small></h3><div class="ai-grid">'+apis+'</div>';
- const d=modal(heading('AI 연결')+'<p class="dialog-copy"><b>터미널 AI</b> 는 이 PC 에 설치·로그인된 프로그램으로, <b>API AI</b> 는 키로 연결해요. <b>별을 찍은 기본 AI</b> 가 판단·대화를 맡고, 문서 읽기는 문서를 읽을 수 있는 AI 가 맡아요.</p>'+route+cardsHtml+'<p class="small muted ai-foot">연결 확인은 업무 자료 없이 짧은 요청 한 번이에요 · 요금이 날 수 있어요. 키는 이 PC 의 Windows 보호 저장소에 암호화해 두고 다시 보여 주지 않아요. 터미널 AI 는 그 프로그램의 로그인 계정 사용량을 써요.</p><p id="dialogError" role="alert"></p>',true);
+ const d=modal(heading('AI 연결')+'<p class="dialog-copy"><b>터미널 AI</b> 는 이 PC 에 설치·로그인된 프로그램으로, <b>API AI</b> 는 키로 연결해요. 연결된 카드의 <b>업무 칩</b>을 누르면 그 업무를 그 AI 가 맡아요.</p>'+route+cardsHtml+'<p class="small muted ai-foot">연결 확인은 업무 자료 없이 짧은 요청 한 번이에요 · 요금이 날 수 있어요. 키는 이 PC 의 Windows 보호 저장소에 암호화해 두고 다시 보여 주지 않아요. 터미널 AI 는 그 프로그램의 로그인 계정 사용량을 써요.</p><p id="dialogError" role="alert"></p>',true);
  d.onclose=aiClosed;
 }
 // + AI 추가 — 이미 연결된 서비스(그 키)를 사람이 골라 모델을 더한다. 주소는 그 연결의 것, 키를 다시 묻지 않는다.
@@ -1409,7 +1438,7 @@ function aiAddCard() {
  const body=conns.length
   ?'<div class="settings-field"><label for="ai-add-src">서비스</label><select id="ai-add-src">'+conns.map(c=>'<option value="'+esc(c.id)+'"'+(aiAddForm.src===c.id?' selected':'')+'>'+esc(c.service+(dup(c.service)?' ('+c.connection+')':''))+'</option>').join('')+'</select></div>'
    +'<div class="ai-form"><label class="sr-only" for="ai-add-model">모델 이름</label><input id="ai-add-model" value="'+esc(aiAddForm.model)+'" placeholder="모델 이름 (서비스 문서 그대로)" autocomplete="off" spellcheck="false">'+button('aiAdd','확인 후 추가','link','primary')+'</div>'
-   +'<p class="small muted">그 서비스의 키를 그대로 써요. 더한 모델은 별을 옮겨야 쓰여요.</p>'
+   +'<p class="small muted">그 서비스의 키를 그대로 써요. 더한 모델은 업무 칩을 눌러야 쓰여요.</p>'
   :'<p class="small muted">먼저 위에서 서비스 하나를 키로 연결하세요. 연결된 서비스(지금은 NVIDIA 처럼 OpenAI 호환)에 모델을 더할 수 있어요.</p>';
  return '<article class="ai-svc add"><div class="ai-svc-head"><span class="ai-svc-name"><strong>+ AI 추가</strong><small>연결된 서비스에 모델 더하기</small></span></div>'+body+(m?'<p class="small '+(m.ok?'ai-ok':m.ok===false?'ai-bad':'muted')+'" role="status">'+esc(m.text)+'</p>':'')+'</article>';
 }
@@ -1422,7 +1451,7 @@ async function aiAdd() {
  state.aiReady=!!aiv.thinking;renderAi();
 }
 // 창을 닫으면 코어의 'AI 연결' 안내를 새로 그린다
-function aiClosed() {if(['core','run','result'].includes(state.page))render();window.VaderChat?.sync();}
+function aiClosed() {if(['core','run','result'].includes(state.page))render();if(state.page==='todo')loadTodos(true);window.VaderChat?.sync();}   // 할 일 버튼의 받는 AI 를 바로 새로
 function aiOpenCard(a) {aiOpen=a.dataset.id;renderAi();$('[data-ai-key="'+CSS.escape(aiOpen)+'"]')?.focus();}
 async function aiRun(id,args,busyText) {
  aiMsg[id]={ok:null,text:busyText};aiOpen=id;renderAi();
@@ -1430,10 +1459,12 @@ async function aiRun(id,args,busyText) {
  catch(err){aiMsg[id]={ok:false,text:err.message};}
  state.aiReady=!!aiv.thinking;renderAi();
 }
-function aiConnect(a) {const id=a.dataset.id,key=$('[data-ai-key="'+CSS.escape(id)+'"]')?.value.trim();if(!key){aiMsg[id]={ok:false,text:'키를 넣어 주세요.'};renderAi();return;}return aiRun(id,{key,model:$('[data-ai-model="'+CSS.escape(id)+'"]')?.value.trim()||null},'연결을 확인하는 중…');}
-function aiCheck(a) {const id=a.dataset.id;return aiRun(id,{model:$('[data-ai-model="'+CSS.escape(id)+'"]')?.value.trim()||null},'연결을 확인하는 중…');}
+function aiConnect(a) {const id=a.dataset.id,key=$('[data-ai-key="'+CSS.escape(id)+'"]')?.value.trim();if(!key){aiMsg[id]={ok:false,text:'키를 넣어 주세요.'};renderAi();return;}return aiRun(id,{key,model:$('[data-ai-model="'+CSS.escape(id)+'"]')?.value.trim()||null,assign:a.dataset.assign==='1'},'연결을 확인하는 중…');}
+function aiCheck(a) {const id=a.dataset.id;return aiRun(id,{model:$('[data-ai-model="'+CSS.escape(id)+'"]')?.value.trim()||null,assign:a.dataset.assign==='1'},'연결을 확인하는 중…');}
 function aiRecommend(a) {const c=aiv.cards.find(x=>x.id===a.dataset.id);return aiRun(c.id,{model:c.recommended},'권장 모델로 확인하는 중…');}
-async function aiDefault(a) {try{aiv=await api('ai_default',{provider:a.dataset.id});state.aiReady=!!aiv.thinking;renderAi();}catch(err){dialogError(err.message);}}
+async function aiAssign(a) {const role=a.dataset.role,id=a.dataset.id;
+ try{aiv={...await api('ai_assign',{role,provider:id}),clients:aiv.clients};state.aiReady=!!aiv.thinking;renderAi();$('[data-chip="'+CSS.escape(role+':'+id)+'"]')?.focus();}
+ catch(err){dialogError(err.message);}}
 async function aiDisconnect(a) {
  const id=a.dataset.id;if(aiArmed!==id){aiArmed=id;renderAi();return;}
  try{aiv=await api('ai_disconnect',{provider:id});state.aiReady=!!aiv.thinking;aiArmed=null;aiMsg={};renderAi();}catch(err){dialogError(err.message);}
@@ -1543,7 +1574,7 @@ const actions={core:()=>navigate('core'),trySamples:()=>start(taskRunes[state.ta
  aiInstall:async a=>{const id=a.dataset.client;a.disabled=true;a.textContent='설치하는 중… 창을 닫지 마세요';
   try{await api('install_client',{client:id});await openAssignments();}catch(err){a.disabled=false;a.textContent='다시 시도';dialogError(err.message);}},
  aiLogin:async a=>{try{await api('client_login',{client:a.dataset.client});toast('새 창에서 로그인해 주세요. 끝나면 [연결 확인] 을 눌러요.');}catch(err){dialogError(err.message);}},
- back:()=>navigate('core'),confirmResult,settings:openSettings,install:()=>installRune(),devMode,openClient,installClient,connectClient,stopConsole,reviewTest,allowTest,confirmInstall,aiOpenCard,aiConnect,aiCheck,aiRecommend,aiDefault,aiDisconnect,aiAdd,openAi:()=>openAssignments().catch(e=>toast(e.message)),installProject,editRune,linkSource,importRecording,attachFile,recordOpen,recordSave,recordTell,recordDiscard,recordAgain,editWith,closeDialog:()=>$('#settingsDialog').close(),connect,
+ back:()=>navigate('core'),confirmResult,settings:openSettings,install:()=>installRune(),devMode,openClient,installClient,connectClient,stopConsole,reviewTest,allowTest,confirmInstall,aiOpenCard,aiConnect,aiCheck,aiRecommend,aiAssign,aiDisconnect,aiAdd,openAi:()=>openAssignments().catch(e=>toast(e.message)),installProject,editRune,linkSource,importRecording,attachFile,recordOpen,recordSave,recordTell,recordDiscard,recordAgain,editWith,closeDialog:()=>$('#settingsDialog').close(),connect,
  retry:()=>retry(),retryPick:async()=>{const p=await api('pick');if(p.length)await retry(p);},
  promote,dismissPromote:()=>{state.dismissed.add(state.job.id);render();},
  graphHome,runSearch,todoSnooze,todoDelete,todoRunePick,
@@ -1564,7 +1595,7 @@ const actions={core:()=>navigate('core'),trySamples:()=>start(taskRunes[state.ta
  importAll:()=>{state.importPick=new Set(state.importPre.items.filter(x=>!x.already).map(x=>x.i));importDialog();},importNone:()=>{state.importPick=new Set();importDialog();},
  todoAsk,todoSuggest,
  todoFoundAll:a=>{const x=archState();Object.assign(x,{start:a.dataset.start,end:a.dataset.end,q:a.dataset.q,imported:false,data:null,error:''});state.todoTab='archive';loadArchive();window.scrollTo(0,0);},   // 새 요청 번호로 바로 — 늦게 온 옛 답은 버린다 (비서 회신 2 P1)
- todoPrivacy:()=>modal(heading('저장·전송 안내')+'<p class="dialog-copy">할 일은 이 PC 에 저장해요. 내용은 암호화하고 날짜·알림 시각은 그대로 저장해요.</p><p class="dialog-copy">연결한 폰에는 할 일을 보내요. [비서에게 묻기]를 누를 때만 적은 말과 열린 할 일의 제목·날짜·알림 시각을 연결한 AI에 보내요. 끝낸 기록은 AI에 보내지 않고 이 PC 에서 찾아 보여 줘요. AI 제안은 버튼을 눌러야 하나씩 바뀌어요.</p>'),
+ todoPrivacy:()=>modal(heading('저장·전송 안내')+'<p class="dialog-copy">할 일은 이 PC 에 저장해요. 내용은 암호화하고 날짜·알림 시각은 그대로 저장해요.</p><p class="dialog-copy">연결한 폰에는 할 일을 보내요. 끝낸 기록은 AI에 보내지 않고 이 PC 에서 찾아 보여 줘요. AI 제안은 버튼을 눌러야 하나씩 바뀌어요.</p><p class="dialog-copy">'+todoSendNote(state.todoAiTarget||T('연결된 AI'))+'</p>'),
  phoneOpen:()=>{phoneOpen.count=null;return phoneOpen();},todoDone:a=>todoSet('todo_done',{card_id:a.dataset.id,undo:a.getAttribute('aria-checked')==='true'}),resign:openResign,pushCatalog,
  approveFromResult:()=>{state.returnTo=state.job.id;state.task=state.job.rune_id;navigate('runes');openSeal();},
  seal:openSeal,uninstall:openUninstall,toggleRune,confirmUninstall,assignments:openAssignments,marketInstall,marketConfirm,marketPick:a=>{state.marketPick=a.dataset.id;render();},marketShare:a=>openShare(a.dataset.id),marketRefresh:()=>loadListing(true),

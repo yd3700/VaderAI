@@ -28,6 +28,11 @@ from vader.core.usage import UsageLedger
 
 __all__ = ["Assignment", "Candidate", "candidates", "choose", "resolve"]
 
+#: 업무마다 사람이 맡긴 AI 를 적는 설정 칸 (마스터 2026-12-02 — AI 마다 맡을 업무). 없으면 기본 AI 정책.
+#: 문서 읽기는 예전부터 `api.documents` 였다 — 이름을 그대로 둬 기존 설정이 그대로 이어진다.
+ROLE_KEYS = {"extract": "documents", "infer": "infer", "chat": "chat"}
+ROLE_NAMES = {"extract": "문서 읽기", "infer": "룬 판단", "chat": "대화·비서"}
+
 
 @dataclass(frozen=True)
 class Assignment:
@@ -75,31 +80,30 @@ def choose(role: str, *, ledger: UsageLedger | None = None) -> str:
     """기본 AI 하나 정책 (2026-10-14 마스터 결정 — 역할 배정 화면 없음, codex1 합의 `ai-simple-codex.md`).
 
     - 그 역할을 기본 AI 가 할 수 있으면 기본 AI.
-    - 문서 읽기만 예외: 기본 AI 가 문서를 못 읽으면 **문서를 읽는 연결된 AI** 하나 (설정 순서). 화면에 '문서 처리: …' 로 보인다.
+    - 업무마다 사람이 맡긴 AI(`ROLE_KEYS`)가 있으면 그것만. 끊어 멈춘(False) 업무는 고를 때까지 멈춘다.
     - 그 밖에는 다른 연결된 AI 로 넘기지 않는다 — 자료가 어디로 가는지 사람이 알게. 실패하면 이유를 말한다.
       기본 AI 가 한도·확인 실패로 막혔을 때도 넘기지 않는다 — '못 읽는다' 만 넘길 이유다 (codex1 지적).
     작업을 시작할 때 한 번 고르고, 작업 중에는 `JobContext` 가 붙잡는다.
     """
-    from vader.core.ocr import provider_factory
 
     ledger = ledger or UsageLedger(config.data_dir() / "usage")
-    documents = config.get("api.documents")
-    if role == "extract" and documents:
-        # 사람이 문서 읽기를 따로 맡긴 AI (로그인된 Claude Code·Codex). 막혀도 다른 AI 로 몰래 넘기지 않는다.
-        picked = _look(documents, ledger, role)
+    pinned = config.get("api." + ROLE_KEYS[role]) if role in ROLE_KEYS else None
+    if pinned is False:
+        # 맡긴 AI 를 끊었다 — 다시 고를 때까지 이 업무는 멈춘다. 기본 AI 로 몰래 돌아가지 않는다 (codex1 ux 회신 1 #2)
+        raise OcrProviderUnavailable(f"{ROLE_NAMES[role]}를 맡은 AI 가 없습니다. 'AI 연결' 에서 고르세요.")
+    if pinned:
+        # 사람이 이 업무를 맡긴 AI (AI 연결의 업무 칩, 2026-12-02). 막혀도 다른 AI 로 몰래 넘기지 않는다.
+        picked = _look(pinned, ledger, role)
         if picked.usable:
-            return documents
-        raise OcrProviderUnavailable(f"문서 읽기를 맡은 AI 를 쓸 수 없습니다 ({documents}: {picked.blocked}). "
+            return pinned
+        raise OcrProviderUnavailable(f"{ROLE_NAMES[role]}를 맡은 AI 를 쓸 수 없습니다 ({pinned}: {picked.blocked}). "
                                      "'AI 연결' 에서 확인하세요.")
     default = config.get("api.default")
     first = _look(default, ledger, role) if default else None
     if first is not None and first.usable:
         return default
-    factory = provider_factory(default) if default else None
-    if role == "extract" and factory is not None and not factory().supports(role):
-        for name in (config.get("api.providers", {}) or {}):
-            if name != default and _look(name, ledger, role).usable:
-                return name
+    # 기본 AI 가 문서를 못 읽을 때 다른 연결된 AI 로 넘기던 길은 없앴다 — 그 PC 는 이전(`ai_choice._pin_documents`)이
+    # 그 AI 를 문서 담당으로 적어 두었고, 새로 [연결만] 한 AI 는 칩을 눌러야 문서를 받는다 (codex1 ux 회신 2 #1).
     if first is None:
         raise OcrProviderUnavailable("기본 AI 가 없습니다. 'AI 연결' 에서 AI 를 연결하세요.")
     raise OcrProviderUnavailable(f"기본 AI 를 쓸 수 없습니다 ({default}: {first.blocked}). 'AI 연결' 에서 확인하세요.")
