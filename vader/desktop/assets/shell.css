@@ -411,3 +411,16 @@ body.msg-open .messenger>*{width:100%;max-width:860px;margin-inline:auto}
 .friend-node:not(.todo-node):not(.member) .friend-name,.friend-node:not(.todo-node):not(.member) small{opacity:clamp(0,(var(--lz) - .7)*8,1);transition:opacity .15s}
 .orbit-item>span:last-child{opacity:clamp(0,(var(--lz) - .55)*8,1);transition:opacity .15s}
 .hub-node .friend-name,.nexus-hint>span{opacity:clamp(0,(var(--lz) - .4)*8,1);transition:opacity .15s}
+/* 할 일 — 제목 아래 빈 칸을 없애고 내용 쪽에 숨 쉴 자리를 (마스터 2026-12-03) */
+.todo-heading{margin-bottom:8px}
+.todo-bar{margin-top:0}
+.todo-member{margin:10px 0 10px auto}
+.todo-body{padding-top:20px}
+.todo-list{gap:12px}
+.todo-card{min-height:72px;padding-block:14px}
+.todo-completed{margin-top:28px}
+.todo-dock{gap:10px;padding:16px 0 8px}
+.arch-tools{gap:16px;margin-top:4px}
+.arch-actions{gap:12px;margin-top:20px}
+.arch-stats{margin-top:28px}.arch-stat{padding-block:20px}
+.arch-chart{margin-top:28px}

@@ -478,10 +478,7 @@ function bubble(m,room=false){
  if(m.text!=null&&!m.text.startsWith(SHARE))d.append(btn('할 일로','toTodo','text-button msg-to-todo'));
  return d;
 }
-const NOTE_ONE='Enter 보내기 · Shift+Enter 줄바꿈 · 두 PC 사이에서만 풀리게 암호화돼요. 환자 정보는 보내지 마세요.',
- NOTE_ROOM='Enter 보내기 · Shift+Enter 줄바꿈 · 방 멤버의 PC 에서만 풀리게 암호화돼요. 환자 정보는 보내지 마세요.';
 function syncCompose(){
- const note=$('#msgNote');if(note)note.textContent=VaderI18n.word(ms.room?NOTE_ROOM:NOTE_ONE);
  if(ms.room){const r=roomOf(ms.room),ok=r?.state==='joined'&&!ms.busy;input.disabled=!ok;send.disabled=!ok;photoBtn.disabled=!ok;input.placeholder=ok?'메시지':'';return;}
  const f=ms.peer&&friend(ms.peer),ok=!!f&&f.state==='accepted'&&f.verified&&!ms.busy;
  input.disabled=!ok;send.disabled=!ok;photoBtn.disabled=!ok;
