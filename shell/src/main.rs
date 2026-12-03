@@ -56,6 +56,8 @@ struct Worker {
     safe: AtomicBool,
     /// 일꾼이 이번 실행에서 서명 검증을 거쳐 받아 둔 전체 패키지 sha256 — 캐시 파일이 이와 같을 때만 적용한다
     update: Mutex<Option<String>>,
+    /// [지금 다시 시작] 으로 닫았다 — 적용한 뒤 새 버전을 띄운다
+    restart: AtomicBool,
     /// 일꾼과의 줄이 끊겼다(쓰기 실패·stdout 닫힘) — 새 호출을 받지 않고, 기다리는 호출은 모두 실패로 끝냈다
     dead: AtomicBool,
 }
@@ -284,6 +286,7 @@ fn spawn_worker(app: AppHandle) -> Result<Arc<Worker>, Box<dyn std::error::Error
         exiting: AtomicBool::new(false),
         safe: AtomicBool::new(false),
         update: Mutex::new(None),
+        restart: AtomicBool::new(false),
         dead: AtomicBool::new(false),
     });
     let mut stdin: ChildStdin = child.stdin.take().unwrap();
@@ -320,10 +323,24 @@ fn spawn_worker(app: AppHandle) -> Result<Arc<Worker>, Box<dyn std::error::Error
             message(&format!("VaderAI 내부 작업자가 멈췄어요 (코드 {code}). 앱을 다시 켜 주세요.\n다시 켜면 진단 기록이 %USERPROFILE%\\.vaderai\\crash 에 정리돼요."));
         }
         // 일꾼이 안전하게 끝냈다고(작업·콘솔까지) 알리고 정상 종료했을 때만 받아 둔 업데이트를 건다 (codex1 Rust r2 P2-5)
-        if w.safe.load(Ordering::SeqCst) && exited_ok {
+        let (restart, safe) = (w.restart.load(Ordering::SeqCst), w.safe.load(Ordering::SeqCst));
+        let mut applied = false;
+        if safe && exited_ok {
             if let Some(sha) = w.update.lock().unwrap().clone() {
-                apply_pending_update(&sha);
+                applied = settle_update(|| apply_pending_update(&sha, restart), apply_mark().as_deref());
             }
+        }
+        // 다시 켜기(계정 바꾸기·[지금 다시 시작]) — 업데이트가 걸렸으면 Velopack 이 띄운다. 아니면 여기서. 일꾼은 이미 끝나 잠금이 풀렸다
+        match relaunch(restart, exited_ok, safe, applied) {
+            Some(true) => {
+                let started = std::env::current_exe().and_then(|exe| Command::new(exe).spawn());
+                if started.is_err() {
+                    message("VaderAI 를 다시 켜지 못했어요. 직접 다시 켜 주세요.");
+                }
+            }
+            // 이전 계정의 작업·콘솔을 다 정리하지 못했다 — 그 위에 새 로그인 화면을 띄우지 않는다 (codex1 회신 1)
+            Some(false) => message("이전 작업을 다 정리하지 못해 다시 켜지 않았어요. 잠시 뒤 VaderAI 를 직접 켜 주세요."),
+            None => {}
         }
         app.exit(0);
     });
@@ -383,6 +400,7 @@ fn handle(app: &AppHandle, worker: &Arc<Worker>, msg: Value) {
         ("done", _) => {
             *worker.update.lock().unwrap() = msg["update"].as_str().map(str::to_string);
             worker.safe.store(msg["safe"].as_bool() == Some(true), Ordering::SeqCst);
+            worker.restart.store(msg["restart"].as_bool() == Some(true), Ordering::SeqCst);
         }
         ("notify", _) => {
             // 알림 API 가 받았는지 돌려준다 — 실패면 일꾼이 '알렸음' 으로 치지 않는다 (codex1 Rust r2 P2-4)
@@ -447,14 +465,63 @@ fn badge(app: &AppHandle, worker: &Arc<Worker>, rec: Value) -> bool {
     true
 }
 
+/// 일꾼이 남긴 '설치 중' 표시 (`vader/core/update.py` 의 `HOME/update-applying.json`).
+fn apply_mark() -> Option<std::path::PathBuf> {
+    std::env::var("USERPROFILE").ok().map(|h| std::path::Path::new(&h).join(".vaderai").join("update-applying.json"))
+}
+
+/// 적용을 건다. 못 걸었으면 일꾼이 써 둔 '설치 중' 표시를 지운다 — 다시 켠 지금 버전이 5분 동안 '설치 중' 을 보이지 않게 (codex1 회신 4)
+fn settle_update(apply: impl FnOnce() -> bool, mark: Option<&std::path::Path>) -> bool {
+    let applied = apply();
+    if !applied {
+        if let Some(m) = mark {
+            let _ = std::fs::remove_file(m);
+        }
+    }
+    applied
+}
+
+/// 닫은 뒤 다시 띄울까. None = 다시 켜기가 아니다(또는 업데이트가 띄운다), Some(true) = 띄운다, Some(false) = 정리 실패라 안 띄우고 알린다.
+fn relaunch(restart: bool, exited_ok: bool, safe: bool, applied: bool) -> Option<bool> {
+    if !restart || !exited_ok || applied {
+        return None;
+    }
+    Some(safe)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{relaunch, settle_update};
+
+    #[test]
+    fn a_failed_apply_clears_the_installing_mark() {
+        let mark = std::env::temp_dir().join(format!("vader-mark-{}.json", std::process::id()));
+        std::fs::write(&mark, "{}").unwrap();
+        assert!(settle_update(|| true, Some(&mark)));
+        assert!(mark.exists()); // 걸었다 — 표시는 남는다
+        assert!(!settle_update(|| false, Some(&mark)));
+        assert!(!mark.exists()); // 못 걸었다 — 지운다
+    }
+
+    #[test]
+    fn relaunch_only_after_a_clean_exit() {
+        assert_eq!(relaunch(true, true, true, false), Some(true));
+        assert_eq!(relaunch(true, true, false, false), Some(false)); // 정리 실패 — 띄우지 않고 알린다
+        assert_eq!(relaunch(true, true, true, true), None); // 업데이트가 띄운다
+        assert_eq!(relaunch(false, true, true, false), None); // 트레이 [종료]
+        assert_eq!(relaunch(true, false, true, false), None); // 일꾼이 비정상 종료 — 이미 알렸다
+    }
+}
+
 /// 일꾼이 받아 둔 업데이트(Velopack packages)를 이 프로세스가 끝난 뒤 적용하게 건다. 설치본이 아니면 아무것도 안 한다.
 /// 캐시에서 고른 패키지의 실제 sha256 이 일꾼이 검증한 값과 다르면 걸지 않는다 — 옛 실행이 남긴 미검증 캐시 (codex1 업데이트 키 리뷰)
-fn apply_pending_update(verified: &str) {
+fn apply_pending_update(verified: &str, restart: bool) -> bool {
     let source = velopack::sources::FileSource::new(std::env::temp_dir());
-    let Ok(manager) = velopack::UpdateManager::new(source, None, None) else { return };
+    let Ok(manager) = velopack::UpdateManager::new(source, None, None) else { return false };
     if let Some(asset) = manager.get_update_pending_restart().filter(|a| !a.SHA256.is_empty() && a.SHA256.eq_ignore_ascii_case(verified)) {
-        let _ = manager.wait_exit_then_apply_updates(asset, true, false, Vec::<String>::new());
+        return manager.wait_exit_then_apply_updates(asset, true, restart, Vec::<String>::new()).is_ok();
     }
+    false
 }
 
 /// 파일·폴더 고르기. 주인 창을 꼭 단다 — 주인 없는 대화상자는 창 뒤로 숨어 앱이 굳은 것처럼 보인다.

@@ -45,6 +45,7 @@ def test_updates_stay_off_until_an_update_key_ships(monkeypatch):
     monkeypatch.setattr(update, "feed", lambda: "https://example.invalid/other-feed")
     monkeypatch.setattr(update, "Thread", lambda **k: started.append(k) or NS(start=lambda: None))
     monkeypatch.setattr(update, "UPDATE_KEYS", ())
+    monkeypatch.setattr(update, "_status", {"state": "off"})   # 앞 시험이 남긴 checking — 확인 중이면 새로 시작하지 않는다
     update.start()
     assert not started
     monkeypatch.setattr(update, "UPDATE_KEYS", (PUB,))

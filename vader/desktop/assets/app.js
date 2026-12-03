@@ -189,7 +189,7 @@ function coreStage(ids, nexus) {
 }
 // 메인 맨 아래 AI 비서 칸 (마스터 2026-12-03 — 찾기 칸 대신). 보내면 오른쪽 대화 서랍(chat.js)이 열려 이어서 대화한다.
 function mainAskDock() {
- return '<div class="todo-dock main-dock"><form class="todo-add" id="mainAsk">'+icon('chat')+'<label class="sr-only" for="mainAskInput">AI 비서에게 묻기</label><input id="mainAskInput" maxlength="2000" placeholder="AI 비서에게 물어보세요" autocomplete="off" aria-describedby="mainAskNote" value="'+esc(state.askDraft||'')+'"><button type="submit" class="button primary">묻기</button></form><p id="mainAskNote" class="chat-note">보낸 말은 연결한 AI 서비스로 갑니다. 환자·거래처 정보는 적지 마세요.</p></div>';
+ return '<div class="todo-dock main-dock"><form class="todo-add" id="mainAsk">'+icon('chat')+'<label class="sr-only" for="mainAskInput">AI 비서에게 묻기</label><input id="mainAskInput" maxlength="2000" placeholder="AI 비서에게 물어보세요" autocomplete="off" value="'+esc(state.askDraft||'')+'"><button type="submit" class="button primary">묻기</button></form></div>';
 }
 function mainAsk() {
  const i=$('#mainAskInput'),t=(i?.value||'').trim();if(!t)return;
@@ -266,6 +266,30 @@ let graphPos={};try{graphPos=JSON.parse(localStorage.getItem('vader.graphPos'))|
 let graphR=1,graphWide=true;
 const posOf=k=>graphPos[graphWide?'w':'n']?.[k]||[0,0];
 const savePos=()=>{try{localStorage.setItem('vader.graphPos',JSON.stringify(graphPos));}catch(e){}};
+// 옮길 때 관성 (마스터 2026-12-03 — 옵시디언 그래프처럼). 구심점은 목표(graphPos)를 용수철로 따라가고, 딸린 노드 묶음은 구심점을 한 박자 늦게 따라간다.
+// 놓으면 끌던 빠르기로 미끄러지다 멈춘 자리를 저장한다. 효과를 끄면 바로 그 자리.
+const hubs={},slide={};
+function live(k) {
+ const t=posOf(k);let h=hubs[k];
+ if(!h||state.motion)h=hubs[k]={x:t[0],y:t[1],vx:0,vy:0,cx:t[0],cy:t[1],cvx:0,cvy:0};
+ return [[h.x,h.y],[h.cx,h.cy]];
+}
+// 선은 구심점 가장자리에서 — 한 박자 늦게 오는 노드까지 늘어난다
+function anchor(line,x,y,inner) {
+ if(!line)return;const x2=+line.getAttribute('x2'),y2=+line.getAttribute('y2'),d=Math.hypot(x2-x,y2-y)||1;
+ line.setAttribute('x1',(x+(x2-x)/d*inner).toFixed(1));line.setAttribute('y1',(y+(y2-y)/d*inner).toFixed(1));
+}
+function hubStep(dt) {
+ const cap=v=>Math.max(-4,Math.min(4,v));
+ for(const k in hubs){const h=hubs[k],s=slide[k];
+  if(s){const t=posOf(k),f=Math.exp(-dt/120);(graphPos[graphWide?'w':'n']||={})[k]=[cap(t[0]+s.vx*dt),cap(t[1]+s.vy*dt)];s.vx*=f;s.vy*=f;
+   if(Math.hypot(s.vx,s.vy)<2e-5){delete slide[k];savePos();}}
+  const t=posOf(k);
+  for(let left=dt;left>0;left-=16){const d=Math.min(16,left);   // 프레임이 늦어도 튀지 않게 잘게
+   h.vx+=((t[0]-h.x)*2.6e-4-h.vx*.024)*d;h.vy+=((t[1]-h.y)*2.6e-4-h.vy*.024)*d;h.x+=h.vx*d;h.y+=h.vy*d;
+   h.cvx+=((h.x-h.cx)*1.1e-4-h.cvx*.013)*d;h.cvy+=((h.y-h.cy)*1.1e-4-h.cvy*.013)*d;h.cx+=h.cvx*d;h.cy+=h.cvy*d;}
+ }
+}
 // 성운 — 룬·메신저·할 일이 저마다의 색 구름 안에 모인다(우리은하, 마스터 2026-11-12). 크기는 그 묶음의 반지름, 짙기는 노드 수.
 // 회오리가 일면 같이 감기고 빨려든다. 데이터가 없는 묶음엔 성운도 없다.
 function nebula(stage,cls,x,y,size,count,dim){const el=$(cls,stage);if(!el)return;
@@ -274,14 +298,16 @@ function nebula(stage,cls,x,y,size,count,dim){const el=$(cls,stage);if(!el)retur
 function placeGraph(now=performance.now()) {
  const stage=$('.core-stage',main),core=stage&&$('.nexus',stage);if(!core)return false;
  const world=$('.graph-world',stage);world.style.transform='translate('+view.x.toFixed(1)+'px,'+view.y.toFixed(1)+'px) scale('+view.zoom.toFixed(3)+')';
- {const h=homeView();$('.graph-home',stage).classList.toggle('moved',Math.abs(viewTo.x-h.x)>2||Math.abs(viewTo.y-h.y)>2||Math.abs(viewTo.zoom-h.zoom)>.01);}
+ {const h=homeView();$('.graph-home',stage).classList.toggle('moved',Math.abs(viewTo.x-h.x)>2||Math.abs(viewTo.y-h.y)>2||Math.abs(viewTo.zoom-h.zoom)>.01);
+  stage.style.setProperty('--lz',(view.zoom/(h.zoom||1)).toFixed(3));}   // 처음 자리 대비 배율 — 노드 글자가 작은 것부터 사라진다 (shell.css)
  const cx0=world.clientWidth/2,cy0=core.offsetTop+core.offsetHeight/2;
  // 친구 겹이 창 폭 안에 들도록 반지름을 정한다. 좁은 창(카톡 크기)은 세로로 늘린 공 — 남는 세로 공간을 쓴다.
  const wide=world.clientWidth>=520,hub=state.msgReady?hubAt(wide):state.todos!=null?todoAt(wide):[0,0],ky=wide?1:1.35;
  const squeeze=(1-.42*vortex.pull)*(1-vortex.gone),outer=cx0-44,R=Math.min(core.offsetHeight*1.05,outer/(Math.abs(hub[0])+.75))*squeeze,RF=R*.62;
  const dim=1-vortex.gone,bob=state.motion?0:3;
+ if(graphWide!==wide&&Object.keys(slide).length){for(const k in slide)delete slide[k];savePos();}   // 넓은/좁은 창이 바뀌면 관성은 새 배치에 얹지 않는다 — 옛 배치의 지금 자리는 저장 (codex1 회신 2)
  graphR=R||1;graphWide=wide;
- const co=posOf('core'),cx=cx0+co[0]*R,cy=cy0+co[1]*R;   // 파일 선택(룬 공)을 옮긴 만큼 — 원 자체와 회오리도 같이
+ const [co,cc]=live('core'),cx=cx0+co[0]*R,cy=cy0+co[1]*R,ccx=cx0+cc[0]*R,ccy=cy0+cc[1]*R;   // 파일 선택(룬 공)을 옮긴 만큼 — 원 자체와 회오리도 같이. 룬은 한 박자 늦게
  core.style.translate=(cx-cx0).toFixed(1)+'px '+(cy-cy0).toFixed(1)+'px';stage.style.setProperty('--cdx',(cx-cx0).toFixed(1)+'px');stage.style.setProperty('--cdy',(cy-cy0).toFixed(1)+'px');
  // 노드는 자기 구심점(ox, oy) 둘레의 공 위에, 공마다 제 각도(yaw, pitch)로. 선은 구심점 가장자리(inner)에서 노드까지.
  const put=(el,line,p,radius,depthZ,[yaw,pitch],ox,oy,inner,phase)=>{
@@ -297,13 +323,14 @@ function placeGraph(now=performance.now()) {
  if(!Number.isFinite(state.yaw)||!Number.isFinite(state.pitch)){console.warn('graph angle reset',state.yaw,state.pitch);state.yaw=null;
   const t=aimAt(runeDir(Math.max(0,[...items].findIndex(el=>el.classList.contains('front'))),n));state.yaw=state.yawTo=t[0];state.pitch=state.pitchTo=t[1];}
  const rv=[state.yaw+vortex.spin,state.pitch];
- items.forEach((el,i)=>{const q=put(el,lines[i],runeDir(i,n),R,0,rv,cx,cy,core.offsetHeight*.5,i*1.9);el.style.filter='saturate('+(.25+.75*q[2]).toFixed(3)+')';});
- nebula(stage,'.neb-rune',cx,cy,R*2.7,n,dim);
+ items.forEach((el,i)=>{const q=put(el,lines[i],runeDir(i,n),R,0,rv,ccx,ccy,core.offsetHeight*.5,i*1.9);el.style.filter='saturate('+(.25+.75*q[2]).toFixed(3)+')';
+  anchor(lines[i],cx,cy,core.offsetHeight*.5);});
+ nebula(stage,'.neb-rune',ccx,ccy,R*2.7,n,dim);
  placeTodos(put,cx0,cy0,R,ky,dim,now,wide);
  const hubEl=$('#friend-hub',stage);if(!hubEl)return true;
- const mo=posOf('msg'),hx=cx0+(hub[0]+mo[0])*R,hy=cy0+hub[1]*R*ky+mo[1]*R+Math.sin(now/1700)*bob;hubEl.style.transform='translate('+hx.toFixed(1)+'px,'+hy.toFixed(1)+'px)';hubEl.style.opacity=dim.toFixed(3);
+ const [mo,mc]=live('msg'),hx=cx0+(hub[0]+mo[0])*R,hy=cy0+hub[1]*R*ky+mo[1]*R+Math.sin(now/1700)*bob,gx=cx0+(hub[0]+mc[0])*R,gy=cy0+hub[1]*R*ky+mc[1]*R+Math.sin(now/1700)*bob;hubEl.style.transform='translate('+hx.toFixed(1)+'px,'+hy.toFixed(1)+'px)';hubEl.style.opacity=dim.toFixed(3);
  const fv=[fview.yaw,fview.pitch],at={},gat={},fr=stage.querySelectorAll('.friend-node:not(.todo-node):not(.member)'),fl=stage.querySelectorAll('.friend-links line'),m=fr.length;
- fr.forEach((el,j)=>{const q=put(el,fl[j],sphere(j,m,.8,1.2),RF,-.1,fv,hx,hy,hubEl.offsetHeight*.3,j*2.3+1);if(el.dataset.friend)at[el.dataset.friend]=q;if(el.dataset.group)gat[el.dataset.group]=[q,el];});
+ fr.forEach((el,j)=>{const q=put(el,fl[j],sphere(j,m,.8,1.2),RF,-.1,fv,gx,gy,hubEl.offsetHeight*.3,j*2.3+1);anchor(fl[j],hx,hy,hubEl.offsetHeight*.3);if(el.dataset.friend)at[el.dataset.friend]=q;if(el.dataset.group)gat[el.dataset.group]=[q,el];});
  // 그룹 소속 친구 — 그 그룹 노드 둘레의 작은 고리. 그룹 노드가 뒤로 가면 같이 흐려진다.
  const mem=stage.querySelectorAll('.friend-node.member'),ml=stage.querySelectorAll('.member-links line'),byGroup={};
  mem.forEach(el=>(byGroup[el.dataset.gid]||=[]).push(el));
@@ -311,10 +338,10 @@ function placeGraph(now=performance.now()) {
  Object.entries(byGroup).forEach(([gid,els])=>{const g=gat[gid];if(!g)return;const [[gx,gy,gf],gel]=g;
   els.forEach((el,j)=>{const a=j*TAU/els.length+fview.yaw*.8-Math.PI/2,q=put(el,ml[mi++],[Math.cos(a),Math.sin(a)*.7,.3],RF*.68,-.1,[0,0],gx,gy,gel.offsetHeight*.3,j*1.7+3);
    el.style.opacity=(Number(el.style.opacity)*(.35+.65*gf)).toFixed(3);at[el.dataset.friend]=q;});});
- nebula(stage,'.neb-msg',hx,hy,RF*3.3,m+stage.querySelectorAll('.kw-node').length,dim);
+ nebula(stage,'.neb-msg',gx,gy,RF*3.3,m+stage.querySelectorAll('.kw-node').length,dim);
  // 키워드 — 바깥 겹(1.3배). 선은 그 낱말을 쓴 친구 노드까지.
  const kw=stage.querySelectorAll('.kw-node'),kl=stage.querySelectorAll('.kw-links line'),pos=[];
- kw.forEach((el,j)=>{pos[j]=put(el,null,sphere(j,kw.length,.7,.4),RF*1.3,-.2,fv,hx,hy,0,j*1.3+.5);});
+ kw.forEach((el,j)=>{pos[j]=put(el,null,sphere(j,kw.length,.7,.4),RF*1.3,-.2,fv,gx,gy,0,j*1.3+.5);});
  let li=0;
  keywords((state.friends||[]).slice(0,FRIEND_MAX)).forEach((k,j)=>k.ids.forEach(id=>{const line=kl[li++],a=pos[j],b=at[id];if(!line||!a||!b)return;
   line.setAttribute('x1',a[0]);line.setAttribute('y1',a[1]);line.setAttribute('x2',b[0]);line.setAttribute('y2',b[1]);line.style.opacity=((.06+.3*Math.min(a[2],b[2]))*dim).toFixed(3);}));
@@ -322,12 +349,13 @@ function placeGraph(now=performance.now()) {
 }
 function placeTodos(put,cx,cy,R,ky,dim,now,wide) {
  const stage=$('.core-stage',main),hubEl=$('#todo-hub',stage);if(!hubEl)return;
- const at=todoAt(wide),to=posOf('todo'),bob=state.motion?0:3,hx=cx+(at[0]+to[0])*R,hy=cy+at[1]*R*ky+to[1]*R+Math.sin(now/1900+1)*bob;
+ const at=todoAt(wide),[to,tc]=live('todo'),bob=state.motion?0:3,hx=cx+(at[0]+to[0])*R,hy=cy+at[1]*R*ky+to[1]*R+Math.sin(now/1900+1)*bob,gx=cx+(at[0]+tc[0])*R,gy=cy+at[1]*R*ky+tc[1]*R+Math.sin(now/1900+1)*bob;
  hubEl.style.transform='translate('+hx.toFixed(1)+'px,'+hy.toFixed(1)+'px)';hubEl.style.opacity=dim.toFixed(3);
  const ns=stage.querySelectorAll('.todo-node'),ls=stage.querySelectorAll('.todo-links line'),m=ns.length;
  // 구심점을 둘러싼 납작한 고리 — 카드가 구심점을 가리지 않는다. 메신저 공과 같이 천천히 돈다.
- ns.forEach((el,j)=>{const a=j*TAU/m+fview.yaw*.5-Math.PI/2;put(el,ls[j],[Math.cos(a)*.85,Math.sin(a)*.55,.35],R*.85,-.1,[0,0],hx,hy,hubEl.offsetHeight*.35,j*1.7+2);});
- nebula(stage,'.neb-todo',hx,hy,R*2.2,m,dim);
+ ns.forEach((el,j)=>{const a=j*TAU/m+fview.yaw*.5-Math.PI/2;put(el,ls[j],[Math.cos(a)*.85,Math.sin(a)*.55,.35],R*.85,-.1,[0,0],gx,gy,hubEl.offsetHeight*.35,j*1.7+2);
+  anchor(ls[j],hx,hy,hubEl.offsetHeight*.35);});
+ nebula(stage,'.neb-todo',gx,gy,R*2.2,m,dim);
 }
 // 한 루프가 다 움직인다: 고른 룬 쪽으로 감속 회전, 메신저 공 관성·느린 회전, 화면 옮기기 관성·부드러운 확대, 노드 떠다니기.
 // 효과를 끄면(Windows 애니메이션 끄기) 바로 그 자리, 떠다니기·느린 회전 없음. 창이 숨으면 브라우저가 프레임을 멈춘다.
@@ -344,6 +372,7 @@ function animateGraph() {
   const fp=calm?0:Math.exp(-dt/180);pan.vx*=fp;pan.vy*=fp;if(Math.hypot(pan.vx,pan.vy)<.005)pan.vx=pan.vy=0;
   const kv=ease(90);view.x=near(view.x,viewTo.x,kv,.1);view.y=near(view.y,viewTo.y,kv,.1);view.zoom=near(view.zoom,viewTo.zoom,kv,.001);
   if(!calm){
+   hubStep(dt);
    if(vortex.on){vortex.pull=Math.min(1,vortex.pull+dt/450);vortex.spin+=dt/1000*(1.2+5*vortex.pull);}
    else if(vortex.gone){vortex.gone=Math.min(1,vortex.gone+dt/320);vortex.spin+=dt/1000*7;}
    else{vortex.pull=Math.max(0,vortex.pull-dt/300);if(!vortex.pull)vortex.spin=0;}
@@ -362,17 +391,22 @@ function bindOrbit() {
  stage.oncontextmenu=e=>e.preventDefault();
  stage.ondblclick=e=>{if(!e.target.closest('button,.nexus'))graphReset();};
  // 휠: 커서 자리를 붙잡고 확대·축소 (0.5–2.5배). 목표만 바꾸고 화면은 따라간다.
- stage.onwheel=e=>{e.preventDefault();const b=stage.getBoundingClientRect(),cx=e.clientX-b.left,cy=e.clientY-b.top,z=Math.max(.5,Math.min(2.5,viewTo.zoom*Math.exp(-e.deltaY*.0015)));
+ stage.onwheel=e=>{e.preventDefault();const b=stage.getBoundingClientRect(),cx=e.clientX-b.left,cy=e.clientY-b.top,z=Math.max(homeView().zoom*.3,Math.min(2.5,viewTo.zoom*Math.exp(-e.deltaY*.0015)));
   viewTo.x=cx-(cx-viewTo.x)*z/viewTo.zoom;viewTo.y=cy-(cy-viewTo.y)*z/viewTo.zoom;viewTo.zoom=z;viewMoved=true;animateGraph();};
  stage.onpointerdown=e=>{
   if(![0,1,2].includes(e.button))return;
   // 구심점(메신저·할 일·파일 선택)을 왼쪽 버튼으로 잡고 끌면 옮긴다. 6px 안쪽이면 그대로 클릭.
   const grab=e.button===0&&!e.shiftKey&&e.target.closest('#friend-hub,#todo-hub,.nexus');
-  if(grab){const k=grab.id==='friend-hub'?'msg':grab.id==='todo-hub'?'todo':'core',p0=posOf(k),x0=e.clientX,y0=e.clientY;let moved=false;
+  if(grab){const k=grab.id==='friend-hub'?'msg':grab.id==='todo-hub'?'todo':'core',x0=e.clientX,y0=e.clientY;let moved=false,lx=x0,ly=y0,lt=e.timeStamp,vx=0,vy=0;
+   delete slide[k];const p0=posOf(k);   // 미끄러지던 것을 잡으면 그 자리에서
    stage.onpointermove=m=>{const dx=m.clientX-x0,dy=m.clientY-y0;
     if(!moved){if(Math.hypot(dx,dy)<6)return;moved=true;stage.setPointerCapture(e.pointerId);stage.classList.add('moving');}
-    const u=view.zoom*graphR,c=v=>Math.max(-4,Math.min(4,v));(graphPos[graphWide?'w':'n']||={})[k]=[c(p0[0]+dx/u),c(p0[1]+dy/u)];placeGraph();};
-   stage.onpointerup=stage.onpointercancel=()=>{stage.onpointermove=stage.onpointerup=stage.onpointercancel=null;stage.classList.remove('moving');if(moved)savePos();};
+    const t=Math.max(1,m.timeStamp-lt);vx=vx*.5+(m.clientX-lx)/t*.5;vy=vy*.5+(m.clientY-ly)/t*.5;lx=m.clientX;ly=m.clientY;lt=m.timeStamp;
+    const u=view.zoom*graphR,c=v=>Math.max(-4,Math.min(4,v));(graphPos[graphWide?'w':'n']||={})[k]=[c(p0[0]+dx/u),c(p0[1]+dy/u)];animateGraph();placeGraph();};
+   stage.onpointerup=stage.onpointercancel=u=>{stage.onpointermove=stage.onpointerup=stage.onpointercancel=null;stage.classList.remove('moving');if(!moved)return;
+    const w=view.zoom*graphR,cap=v=>Math.max(-.9,Math.min(.9,v));   // 미끄러짐은 빠르기×120ms — 많아야 100px 남짓
+    if(u.timeStamp-lt>90||state.motion)vx=vy=0;   // 멈췄다가 놓으면 그 자리
+    if(vx||vy){slide[k]={vx:cap(vx)/w,vy:cap(vy)/w};animateGraph();}else savePos();};
    return;}
   const pan0=e.button===1||(e.button===0&&!e.shiftKey&&!e.target.closest('button,.nexus'));   // 빈 곳 = 옮기기
   const hubEl=$('.hub-node',stage),dist=el=>{const r=el.getBoundingClientRect();return Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2);};
@@ -408,7 +442,7 @@ function homeView() {
 let viewMoved=false;   // 사람이 옮기거나 확대했나 — 안 했으면 창 크기가 바뀔 때 다시 맞춘다
 function fitGraph() {if(viewMoved)return;const h=homeView();Object.assign(view,h);Object.assign(viewTo,h);placeGraph();}
 // [처음 자리]·빈 곳 두 번 클릭 — 화면과 옮긴 구심점을 함께 처음으로 (codex1 회신 1 #4)
-function graphReset() {delete graphPos[graphWide?'w':'n'];savePos();graphHome();placeGraph();}
+function graphReset() {for(const k in slide)delete slide[k];delete graphPos[graphWide?'w':'n'];savePos();graphHome();placeGraph();}   // 미끄러지던 관성도 멈춘다 (codex1 회신 3)
 function graphHome() {viewMoved=false;Object.assign(viewTo,homeView());pan.vx=pan.vy=0;animateGraph();}
 function turnTo(id) {
  const ids=enabledIds(),[yaw,pitch]=aimAt(runeDir(ids.indexOf(id),ids.length));
@@ -604,17 +638,25 @@ async function poll() {
   $('#connectionStatus').textContent=T('화면 오류 · 진단 기록에 남겼어요');}
  finally {setTimeout(poll,400);}
 }
-// 자동 업데이트 — 뒤에서 받는 동안만 머리띠에 보인다. 받아 두면 창을 닫을 때 바뀐다 (vader/core/update.py).
+// 자동 업데이트 — 켤 때와 6시간마다 뒤에서 받는다. 받아 두면 [지금 다시 시작] 이나 트레이 [종료] 때 바뀐다 (vader/core/update.py).
 async function watchUpdate() {
  let u;try{u=await api('update_status');}catch(e){setTimeout(watchUpdate,5000);return;}
  const el=$('#updateStatus'),v=u.version?' v'+u.version:'';
  const text={downloading:'새 버전'+v+' 받는 중'+(u.progress?' '+u.progress+'%':'')+' · 끝나기 전에 닫으면 다음에 다시 받아요',
-  ready:VaderI18n.t('새 버전{0} 준비됨 · 창을 닫으면 1분쯤 설치해요',v),
+  ready:VaderI18n.t('새 버전{0} 준비됨',v),
   applying:VaderI18n.t('새 버전{0} 설치 중 · 이 창은 곧 닫혀요. 1분 뒤 다시 켜 주세요',v),
-  failed:'업데이트를 확인하지 못했어요 · 다음 실행 때 다시 해 볼게요'}[u.state];
+  failed:'업데이트를 확인하지 못했어요 · 몇 시간 뒤 다시 해 볼게요'}[u.state];
+ const was=el.className;
  el.hidden=!text;el.textContent=text||'';el.className='update-status '+u.state;el.title=u.state==='failed'?(u.error||''):'';
- if(u.state==='ready')toast(VaderI18n.t('새 버전{0}을 받았어요. 작업이 없을 때 창을 닫으면 1분쯤 설치해요. 1분 뒤 다시 켜 주세요.',v));
- if(['checking','downloading','applying'].includes(u.state))setTimeout(watchUpdate,2000);   // 설치 중 표시가 끝나면 다시 확인한 결과로
+ if(u.state==='ready'){
+  const b=document.createElement('button');b.type='button';b.className='update-restart';b.textContent=T('지금 다시 시작');
+  b.title=T('1분쯤 설치한 뒤 새 버전이 저절로 켜져요');
+  b.onclick=async()=>{b.disabled=true;try{await api('update_restart');toast(T('새 버전을 설치하고 있어요. 1분쯤 뒤 저절로 다시 켜져요.'));}catch(e){toast(T(e.message));}finally{b.disabled=false;}};
+  el.append(' · ',b);
+  if(was!==el.className)toast(VaderI18n.t('새 버전{0}을 받았어요. 작업이 없을 때 [지금 다시 시작]을 누르면 1분쯤 설치하고 다시 켜져요.',v));
+  return;   // 받아 두었다 — 더 확인하지 않는다
+ }
+ setTimeout(watchUpdate,['checking','downloading','applying'].includes(u.state)?2000:60000);   // 켜 둔 동안의 재확인(6시간마다)도 보이게
 }
 // 목록 안내 — 작업 중에도 회수가 화면에 닿게 몇 초마다 따로 묻는다. 바뀌었을 때만 다시 그린다.
 async function watchCatalog() {

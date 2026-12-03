@@ -1,6 +1,6 @@
 """자동 업데이트 — 설치본(Velopack)에서만 돈다 (2026-10-21 런칭 0단계, codex1 합의).
 
-켤 때 뒤에서 확인·다운로드만 해 두고, **창을 닫을 때** 적용한다. 작업 중에는 창이 닫히지 않으므로
+켤 때와 켜 둔 동안 6시간마다 뒤에서 확인·다운로드만 해 두고, **앱을 끌 때**(트레이 [종료]·화면의 [지금 다시 시작]) 적용한다. 작업 중에는 창이 닫히지 않으므로
 (`DesktopController.begin_close`) 적용 시점이 곧 "실행 중인 Job 이 없는 때" 다. 실행 중에 바꾸지 않는다.
 
 피드 주소는 `update.feed` (폴더 경로 또는 https 주소). 없으면 설치본에 실린 `update_feed.txt` 를 쓴다
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import time
-from threading import Thread, Timer
+from threading import RLock, Thread, Timer
 
 from vader import __version__
 from vader.core import config
@@ -24,6 +24,8 @@ MANIFEST = "releases.win.json"
 #: 창을 닫아 설치를 걸었다는 표시. 설치(Velopack, 1분쯤)가 도는 동안 다시 켠 옛 버전은 곧 Velopack 이 닫는다 —
 #: 그 창이 "확인 실패" 대신 "설치 중" 을 보이게 (마스터 2026-12-02 0.1.51 현장). 5분 지나거나 그 버전이 켜지면 지운다.
 APPLY_WINDOW = 300
+#: 켜 둔 동안 다시 확인하는 간격 — X 는 트레이로 숨길 뿐이라 며칠씩 켜 두는 PC 가 많다 (마스터 2026-12-03)
+CHECK_EVERY = 6 * 3600
 
 
 def _marker():
@@ -32,6 +34,10 @@ def _marker():
 _pending: tuple | None = None   # (UpdateManager, UpdateInfo) — 받아 두고 적용을 기다리는 것
 #: 화면이 읽는 상태. off · checking · downloading · ready · current · failed
 _status: dict = {"state": "off"}
+_next: Timer | None = None   # 다음 확인(설치 표시 만료·6시간) — 하나만 둔다 (start 를 여러 번 불러도 겹치지 않게)
+_lock = RLock()              # 설치 표시 판독·상태 전환·_next 교체를 한 번에 — 확인은 잠금 밖에서 (codex1 회신 2·3)
+#: [지금 다시 시작]·계정 바꿔 다시 켜기로 닫혔다 — (받아 둔 새 버전이 있으면 적용하고) 다시 띄운다. 트레이 [종료] 는 띄우지 않는다
+restart = False
 
 
 def feed() -> str | None:
@@ -55,19 +61,19 @@ def start() -> None:
     source = feed() if config.FROZEN else None
     if not UPDATE_KEYS or not config.auto_online():   # 꺼 두면 확인하지 않는다
         source = None   # 서명 키가 실린 판만 업데이트한다 — 피드 주소와 상관없이, 키 준비 전에는 끈다 (codex1 구현 2차 P1)
-    applying = _applying() if config.FROZEN else None   # 로컬 표시는 온라인 확인을 켰든 껐든 정리한다 (codex1 회신 2)
-    if applying:   # 기한이 지나도 이 창이 살아 있으면(설치가 안 걸렸으면) 그때 다시 본다 (codex1 회신 1)
-        _status.update(state="applying", version=applying[0])
-        timer = Timer(applying[1], start)
-        timer.daemon = True   # 앱이 꺼지는 것을 붙잡지 않는다
-        timer.start()
-        return
-    if _status.get("state") == "applying":
-        _status.clear()
-        _status.update(state="off")
-    if source:
+    with _lock:
+        applying = _applying() if config.FROZEN else None   # 로컬 표시는 온라인 확인을 켰든 껐든 정리한다 (codex1 회신 2)
+        if applying:   # 기한이 지나도 이 창이 살아 있으면(설치가 안 걸렸으면) 그때 다시 본다 (codex1 회신 1)
+            _status.update(state="applying", version=applying[0])
+            _again(applying[1])
+            return
+        if _status.get("state") == "applying":
+            _status.clear()
+            _status.update(state="off")
+        if not source or _status.get("state") in ("checking", "downloading", "ready"):
+            return   # 이미 받는 중이거나 받아 두었다 — 적용은 끌 때
         _status.update(state="checking")
-        Thread(target=_fetch, args=(source,), name="vader-update", daemon=True).start()
+    Thread(target=_fetch, args=(source,), name="vader-update", daemon=True).start()
 
 
 def _fetch(source: str) -> None:
@@ -78,6 +84,7 @@ def _fetch(source: str) -> None:
         info = manager.check_for_updates()
         if info is None:
             _status.update(state="current")
+            _again()
             return
         if UPDATE_KEYS:
             check_signed(info, *_read_manifest(source))
@@ -86,8 +93,19 @@ def _fetch(source: str) -> None:
         _pending = (manager, info)
         _status.update(state="ready")
     except Exception as exc:
-        # 실패는 화면 머리띠에 조용히 알리고, 다음 실행 때 처음부터 다시 시도한다
+        # 실패는 화면 머리띠에 조용히 알리고, 6시간 뒤(또는 다음 실행 때) 처음부터 다시 시도한다
         _status.update(state="failed", error=str(exc)[:200])
+        _again()
+
+
+def _again(seconds: float = CHECK_EVERY) -> None:
+    global _next
+    with _lock:
+        if _next:
+            _next.cancel()
+        _next = Timer(seconds, start)
+        _next.daemon = True   # 앱이 꺼지는 것을 붙잡지 않는다
+        _next.start()
 
 
 class UpdateRefused(RuntimeError):
@@ -169,12 +187,21 @@ def _applying() -> tuple[str, float] | None:
     return None
 
 
-def apply_on_exit() -> None:
-    """창이 닫힌 뒤 부른다. 이 프로세스가 끝나면 Velopack 이 교체한다 (다시 켜지 않는다)."""
+def apply_on_exit() -> bool:
+    """창이 닫힌 뒤 부른다. 이 프로세스가 끝나면 Velopack 이 교체한다 (restart 면 다시 띄운다). 걸었으면 True."""
     verified = verified_sha()
     if verified:   # 껍데기와 같은 규칙 — 캐시 파일의 실제 sha256(Velopack 이 파일에서 계산)이 검증값과 같을 때만 (codex1 업데이트 키 리뷰 2차)
         manager = _pending[0]
         asset = manager.get_update_pending_restart()
         if asset and str(asset.SHA256).lower() == verified:
             mark_applying()
-            manager.wait_exit_then_apply_updates(asset, silent=True, restart=False)
+            try:
+                manager.wait_exit_then_apply_updates(asset, silent=True, restart=restart)
+            except Exception:   # 예약이 안 걸렸다 — 다음에 켠 창이 '설치 중' 을 보이지 않게 표시를 거둔다 (codex1 회신 3)
+                try:
+                    _marker().unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return False
+            return True
+    return False

@@ -346,7 +346,7 @@ def main():
             from vader.core import update
             if approved and clean:
                 update.mark_applying()   # 껍데기가 이어서 설치를 건다 — 그동안 다시 켠 창이 "설치 중" 을 보이게
-            shell.send(ui='done', safe=approved and clean, update=update.verified_sha())
+            shell.send(ui='done', safe=approved and clean, update=update.verified_sha(), restart=update.restart)
             shell.flush()
 
 

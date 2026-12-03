@@ -663,3 +663,80 @@ def test_a_junctioned_samples_folder_is_not_offered(tmp_path, monkeypatch):
     if made.returncode:
         pytest.skip('junction 을 만들 수 없는 환경')
     assert DesktopController._samples('r') == {}
+
+
+def test_restart_now_closes_like_logout_and_never_leaks_into_a_later_quit(monkeypatch):
+    """[지금 다시 시작] — pywebview 는 destroy 가 closing(트레이 있음)을 다시 부른다. 그래도 숨기지 않고 닫는다.
+    작업 중이면 거절하고, 막힌 닫기는 다시 시작 의사를 지운다 (codex1 회신 1)."""
+    from types import SimpleNamespace
+
+    from vader.core import update
+    from vader.desktop import host
+
+    busy = [False]
+    controller = SimpleNamespace(begin_close=lambda: not busy[0])
+    destroyed = threading.Event()
+    window = SimpleNamespace(destroy=destroyed.set, evaluate_js=lambda js: None)
+    api = SimpleNamespace(_controller=controller, _window=window, _quitting=False, chat_off=lambda reason: None)
+    monkeypatch.setattr(update, "verified_sha", lambda: "abc")
+    monkeypatch.setattr(update, "restart", False)
+    monkeypatch.setattr(host, "_show", lambda api, window: None)
+
+    busy[0] = True
+    with pytest.raises(ValueError):
+        DesktopAPI._update_restart(api)
+    assert update.restart is False and api._quitting is False and not destroyed.is_set()
+
+    busy[0] = False
+    assert DesktopAPI._update_restart(api) is True
+    assert destroyed.wait(5) and update.restart is True
+    assert host.close_requested(api, window, tray=True) is True      # destroy 가 부른 closing — 숨기지 않는다
+
+    update.restart = True
+    busy[0] = True
+    api._quitting = True                                              # 트레이 [종료] 가 막혔다
+    assert host.close_requested(api, window, tray=True) is False
+    assert update.restart is False
+
+
+def test_signing_in_as_another_account_offers_a_real_reopen(monkeypatch):
+    """다른 계정으로 로그인하면 '다시 켜 주세요' 화면 — X 는 숨기기라 버튼이 앱을 닫고 껍데기가 다시 띄우게 한다 (마스터 2026-12-03)."""
+    from types import SimpleNamespace
+
+    from vader.core import update
+
+    destroyed = threading.Event()
+    state = {'state': 'pin'}
+    api = SimpleNamespace(_gate_status=lambda: state, _controller=None, _quitting=False,
+                          _window=SimpleNamespace(destroy=destroyed.set))
+    monkeypatch.setattr(update, "restart", False)
+    with pytest.raises(ValueError):
+        DesktopAPI._gate_restart(api)                     # 다른 계정이 아니면 닫지 않는다
+    assert not destroyed.is_set() and update.restart is False
+    state['state'] = 'restart'
+    assert DesktopAPI._gate_restart(api) == {'state': 'relaunch'}
+    assert destroyed.wait(5) and update.restart is True and api._quitting is True
+
+
+def test_pywebview_reopens_itself_when_no_update_does(monkeypatch):
+    """pywebview 에는 껍데기가 없다 — 다시 켜기를 눌렀고 업데이트가 띄우지 않으면 스스로 다시 띄운다 (codex1 회신 2)."""
+    from types import SimpleNamespace
+
+    from vader.core import gate, update
+    from vader.desktop import host
+
+    launched = []
+    monkeypatch.setattr(host, "_relaunch", lambda: launched.append(1))
+    monkeypatch.setattr(host.screen_broker, "stop", lambda: None)
+    monkeypatch.setattr(gate, "mark", lambda *a: None)
+    monkeypatch.setattr(host.config, "workspace", lambda: None)
+    api = SimpleNamespace(_controller=None)
+    def broken():
+        raise RuntimeError("velopack")
+
+    for restart, applied, want in ((True, False, [1]), (True, True, []), (False, False, []), (True, broken, [1])):
+        launched.clear()
+        monkeypatch.setattr(update, "restart", restart)
+        monkeypatch.setattr(update, "apply_on_exit", applied if callable(applied) else (lambda applied=applied: applied))
+        assert host.shutdown(api) is True
+        assert launched == want                      # 업데이트 예약이 실패해도 지금 버전으로 다시 켠다

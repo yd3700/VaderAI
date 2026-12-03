@@ -5,7 +5,7 @@ header{grid-column:2;grid-row:1;padding:0 16px;justify-content:flex-start;gap:12
 .header-status{margin-left:auto}
 main{grid-column:2;grid-row:2}
 footer{grid-column:2;grid-row:3;padding:0 16px}
-.header-tools{gap:10px}.update-status{max-width:180px}
+.header-tools{gap:10px}.update-status{max-width:180px}.update-restart{font:inherit;color:var(--green);background:none;border:0;padding:0;text-decoration:underline;text-underline-offset:2px;cursor:pointer}.update-restart:hover{color:var(--text)}.update-restart:disabled{opacity:.5;cursor:default}.update-restart:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 
 .rail{grid-column:1;grid-row:1/-1;position:static;z-index:16;width:auto;height:auto;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:0;padding:10px 6px;border:0;border-right:1px solid var(--line);background:#0c0f15;overflow:auto}
 .rail-pages,.rail-tools{display:flex;flex-direction:column;gap:2px}
@@ -404,3 +404,10 @@ body.msg-open{grid-template-columns:64px minmax(0,1fr)}
 body.msg-open>main{display:none}
 body.msg-open .messenger:not([hidden]){grid-column:2;grid-row:2;position:static;width:auto;box-shadow:none;border-left:0;background:var(--bg)}
 body.msg-open .messenger>*{width:100%;max-width:860px;margin-inline:auto}
+/* 확대 배율(처음 자리 대비 --lz)에 따라 노드 글자 — 작은 노드부터 사라지고 구심점이 마지막 (마스터 2026-12-03, 옵시디언 그래프) */
+.core-stage{--lz:1}
+.todo-node .friend-name,.todo-node small,.friend-node.member .friend-name{opacity:clamp(0,(var(--lz) - .85)*8,1);transition:opacity .15s}
+.kw-node{filter:opacity(clamp(0,(var(--lz) - .85)*8,1))}
+.friend-node:not(.todo-node):not(.member) .friend-name,.friend-node:not(.todo-node):not(.member) small{opacity:clamp(0,(var(--lz) - .7)*8,1);transition:opacity .15s}
+.orbit-item>span:last-child{opacity:clamp(0,(var(--lz) - .55)*8,1);transition:opacity .15s}
+.hub-node .friend-name,.nexus-hint>span{opacity:clamp(0,(var(--lz) - .4)*8,1);transition:opacity .15s}

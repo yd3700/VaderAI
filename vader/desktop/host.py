@@ -57,6 +57,7 @@ class DesktopAPI:
                 'gate_pin_setup': self._gate_pin_setup,
                 'gate_unlock': self._gate_unlock,
                 'gate_notice': self._gate_notice,
+                'gate_restart': self._gate_restart,
                 'gate_privacy': lambda: webbrowser.open(f'{account.site()}/{config.ui_lang()}/privacy/'),
                 'app_lang': config.ui_lang,
                 'set_app_lang': lambda lang: config.device_set('ui.lang', lang if lang in ('ko', 'en') else None) or config.ui_lang(),
@@ -138,6 +139,7 @@ class DesktopAPI:
                 'market_shares': self._controller.market_shares,
                 'market_share_save': self._controller.market_share_save,
                 'account_logout': self._logout,
+                'update_restart': self._update_restart,
                 'account_web': lambda: webbrowser.open(f'{account.site()}/{config.ui_lang()}/account/'),   # 로그인 방법 연결·계정 합치기는 웹 계정 화면에서
                 # 메신저 (3단계 3c). 잠긴 동안은 위의 문에서 막힌다 — 받아 오기(sync)도 화면이 열려 있을 때만.
                 'messenger_connect': messenger.connect,
@@ -295,6 +297,18 @@ class DesktopAPI:
         finally:
             with self._door:
                 self._signing_in = False
+
+    def _gate_restart(self):
+        """다른 계정으로 로그인했다 — 이 프로세스는 처음 연 계정 전용이라 앱을 닫고 다시 띄운다.
+        X 는 트레이로 숨길 뿐이고 새로 켜면 '이미 켜져 있어요' 라, 이 버튼이 없으면 강제 종료밖에 없었다 (마스터 2026-12-03)."""
+        if self._gate_status().get('state') != 'restart':
+            raise ValueError('지금은 다시 켤 필요가 없어요.')
+        if self._controller and not self._controller.begin_close():
+            raise ValueError('진행 중인 작업이 끝난 뒤에 다시 시작해 주세요.')
+        update.restart = True    # 껍데기가 일꾼이 끝난 뒤 다시 띄운다 (받아 둔 새 버전이 있으면 그것으로)
+        self._quitting = True
+        Thread(target=self._window.destroy, daemon=True).start()
+        return {'state': 'relaunch'}
 
     def _gate_login(self):
         self._sign_in()
@@ -454,6 +468,19 @@ class DesktopAPI:
         self._quitting = True
         Thread(target=self._window.destroy, daemon=True).start()
         return {'signed_in': False, 'closing': True}
+
+    def _update_restart(self):
+        """[지금 다시 시작] — 로그아웃과 같은 길로 닫고, 받아 둔 새 버전을 적용한 뒤 다시 띄운다. 작업 중이면 닫지 않는다.
+        pywebview 는 destroy 가 closing 을 다시 부른다 — _quitting 이 참이라 숨기지 않고 닫는다 (codex1 회신 1)."""
+        if not update.verified_sha():
+            raise ValueError('받아 둔 새 버전이 없어요.')
+        if not self._controller.begin_close():
+            raise ValueError('진행 중인 작업이 끝난 뒤에 다시 시작해 주세요.')
+        self.chat_off('다시 시작하는 중이에요.')
+        update.restart = True
+        self._quitting = True
+        Thread(target=self._window.destroy, daemon=True).start()
+        return True
 
     def _chat(self, busy, work):
         """세 동작이 같은 잠금을 비차단으로 잡는다 — 검사와 수행 사이에 턴이 끼지 않는다 (codex1 P2-1).
@@ -843,6 +870,7 @@ def close_requested(api, window, tray):
     if controller is None or controller.begin_close():
         api.chat_off('창을 닫는 중이에요.')
         return True
+    update.restart = False           # 막혔다 — 다시 시작 의사를 다음 [종료] 로 넘기지 않는다
     # WebView2 는 closing 을 UI 스레드에서 동기로 부른다 — 거기서 JS 를 기다리면 굳는다. 따로 띄운다.
     Thread(target=lambda: (_show(api, window), window.evaluate_js(
         "window.VaderUI.notice('진행 중인 작업을 중단하고, 중단 완료 후 창을 닫아주세요.')"
@@ -884,8 +912,26 @@ def shutdown(api, apply_update=True):
         except Exception:
             clean = False
     if apply_update and clean:
-        update.apply_on_exit()  # 작업이 없어서 닫혔다 — 받아 둔 새 버전으로 바꾼다
+        try:
+            applied = update.apply_on_exit()  # 작업이 없어서 닫혔다 — 받아 둔 새 버전으로 바꾼다
+        except Exception:
+            applied = False                   # 업데이트 예약이 실패해도 다시 켜기는 지금 버전으로 (codex1 회신 2)
+        if update.restart and not applied:
+            _relaunch()                    # pywebview — 껍데기가 없으니 여기서 다시 띄운다 (codex1 회신 2)
     return clean
+
+
+def _relaunch():
+    """앱 잠금을 놓고 같은 앱을 새로 띄운다. 이 프로세스는 곧 끝난다."""
+    import sys
+    gate.release_instance()
+    args = [sys.executable, *sys.argv[1:]] if config.FROZEN else [sys.executable, '-m', 'vader', *sys.argv[1:]]
+    try:
+        subprocess.Popen(args, close_fds=True)
+    except OSError:
+        if os.name == 'nt':
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, 'VaderAI 를 다시 켜지 못했어요. 직접 다시 켜 주세요.', 'VaderAI', 0x40)
 
 
 def claim_app():
