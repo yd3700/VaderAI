@@ -315,8 +315,8 @@ def resend(message_id: str) -> dict:
         if old is None or old["text"] is None:
             raise M.MessengerError("다시 보낼 글이 아니에요.")
         text = M._unseal(old["text"])
-        if messenger_image.parse(text) is not None:
-            raise M.MessengerError("사진은 다시 골라서 보내 주세요.")
+        if messenger_image.app_data(text):
+            raise M.MessengerError("사진·파일은 다시 골라서 보내 주세요.")
         row, me = M._me(con)
         _refresh(con)
         room_row = _room(con, old["room"])
@@ -324,17 +324,32 @@ def resend(message_id: str) -> dict:
 
 
 def send_image(room: str, token: str) -> dict:
-    image = M._prepared.get(token)
+    return _send_sealed(room, token, file=False)
+
+
+def send_file(room: str, token: str) -> dict:
+    """방에 파일 (2026-12-03) — 받을 멤버가 모두 파일을 받을 수 있는 앱일 때만(옛 앱엔 열쇠 든 설명이 글로 보인다)."""
+    return _send_sealed(room, token, file=True)
+
+
+def _send_sealed(room: str, token: str, *, file: bool) -> dict:
+    image = (M._files if file else M._prepared).get(token)
     if image is None:
-        raise M.MessengerError("사진을 다시 골라 주세요.")
+        raise M.MessengerError("파일을 다시 골라 주세요." if file else "사진을 다시 골라 주세요.")
     me_account, _ = M._who()
     with M._one() as con:
         row, me = M._me(con)
         if me is None or not row["registered"]:
             raise M.MessengerError("메신저를 먼저 여세요.")
         room_row = _room(con, room)
-        jpeg, w, h = image
-        cipher, meta = messenger_image.seal(jpeg)
+        if file:
+            old = sum("file1" not in (x["features"] or "").split(",") for x in con.execute(
+                "SELECT features FROM room_members WHERE room=? AND state='joined' AND account<>? AND device IS NOT NULL",
+                (room_row["id"], me_account)))
+            if old:
+                raise M.MessengerError(f"멤버 {old}명은 앱을 업데이트해야 파일을 받아요.")
+        body = image[1] if file else image[0]
+        cipher, meta = messenger_image.seal(body, file=file)
         upload = {"upload_id": str(uuid.uuid4()), "room": room_row["id"], "generation": room_row["generation"],
                   "data": base64.b64encode(cipher).decode()}
         try:
@@ -343,8 +358,10 @@ def send_image(room: str, token: str) -> dict:
             if exc.status is not None:
                 raise
             attachment = M._api("POST", "room_attach", upload)["id"]   # 응답을 잃었다 — 같은 번호·같은 바이트로 한 번 더
-        M._prepared.pop(token, None)
-        return _queue(con, me_account, row, me, room_row, messenger_image.payload(attachment, meta, w, h), attachment, (jpeg, w, h))
+        (M._files if file else M._prepared).pop(token, None)
+        text = (messenger_image.file_payload(attachment, meta, image[0], len(body)) if file
+                else messenger_image.payload(attachment, meta, image[1], image[2]))
+        return _queue(con, me_account, row, me, room_row, text, attachment, (body, None, None) if file else image)
 
 
 # ── 기록·읽음 ──
@@ -356,8 +373,9 @@ def _one_message(con, mid: str) -> dict:
 def _decorate(con, r) -> dict:
     """1:1 말풍선 + 방에서 쓰는 것: 보낸 사람, 안 읽은 사람 수(발송 당시 받은 사람 중 지금 들어와 있고 아직 안 읽은), 못 받은 사람 수."""
     out = M._message(r)
-    if out.get("image") and out["image"]["state"] == "unchecked":
-        out["image"]["state"] = "waiting"     # 방 사진은 확인 안 된 멤버의 것도 받는다 (마스터 결정 4)
+    for k in ("image", "file"):
+        if out.get(k) and out[k]["state"] == "unchecked":
+            out[k]["state"] = "waiting"     # 방 사진·파일은 확인 안 된 멤버의 것도 받는다 (마스터 결정 4)
     out["sender"] = r["peer"]
     handle = con.execute("SELECT handle FROM room_members WHERE room=? AND account=?", (r["room"], r["peer"])).fetchone()
     out["handle"] = handle["handle"] if handle else None

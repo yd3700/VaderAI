@@ -143,6 +143,9 @@ class Window:
     def pick(self, folder=False, multiple=False, types=()):
         return self._shell.ask(ui='pick', folder=folder, multiple=multiple, types=list(types)) or []
 
+    def save_as(self, name):
+        return self._shell.ask(ui='save', name=name) or None
+
     def badge_open(self, rec):
         # 띄운 것을 확인한 뒤에만 녹화를 이어 간다 — 끝내기 버튼 없는 수집을 만들지 않는다 (codex1 r1 P2-1).
         # 배지는 녹화 번호를 들고 있다가 닫힐 때 record_end(rec) 로 돌려준다 (r3 E).

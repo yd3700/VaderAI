@@ -21,7 +21,9 @@ const logTerminal = new LiveLogTerminal();
 $('.wave',agent).innerHTML = Array.from({length:13},(_,i)=>'<i style="--n:'+i+'"></i>').join('');
 const pages = [['core','메인'],['todo','할 일'],['runes','내 룬'],['workshop','제작소'],['market','광장']];
 $('.rail-pages').innerHTML = pages.map(([p,t])=>'<a href="#'+p+'" data-page="'+p+'" title="'+t+'">'+icon(p)+'<span>'+t+'</span></a>').join('');
-$('.rail-pages a').after($('#msgToggle'));   // 메인 다음이 메신저 (마스터 요청 2026-11-10). 메신저는 화면이 아니라 서랍이다
+$('.rail-pages a').after($('#msgToggle'));   // 메인 다음이 메신저 (마스터 요청 2026-11-10)
+// 메신저는 단독 페이지 (마스터 2026-12-03) — 열리면 본문 칸을 차지한다. 다른 메뉴를 누르면(같은 주소여도) 닫힌다
+$('.rail-pages').addEventListener('click',e=>{if(e.target.closest('a'))window.VaderMessenger?.close();});
 document.querySelectorAll('.rail-icon[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon));   // 오른쪽 메뉴 도구 아이콘
 const button = (action,text,ico='arrow',cls='') => '<button type="button" class="button '+cls+'" data-action="'+action+'">'+icon(ico)+esc(text)+'</button>';
 const glyphs = [
@@ -94,7 +96,7 @@ const unseen=()=>state.jobs.find(j=>j.terminal&&!j.seen);
 function navigate(page) {
  if(!['core','todo','runes','workshop','market','run','result'].includes(page)||(page==='result'&&!state.job))page='core';
  if(page==='core'){const t=active()||unseen();if(t){state.job=t;page=t.terminal?'result':'run';}}
- state.page=page;render(true);history.replaceState(null,'','#'+(['run','result'].includes(page)?'core':page));
+ window.VaderMessenger?.close();state.page=page;render(true);history.replaceState(null,'','#'+(['run','result'].includes(page)?'core':page));
  if(page==='market')loadListing();
  if(page==='todo'){loadTodos();api('messenger_groups').then(g=>{state.todoGroups=g;if(state.page==='todo')render();}).catch(()=>{});}
 }
@@ -185,29 +187,15 @@ function coreStage(ids, nexus) {
   +'</div>'+friendRing()+todoRing()+'<svg class="vortex" viewBox="-1 -1 2 2" aria-hidden="true">'+SPIRAL+'</svg></div><p class="vortex-note">'+VaderI18n.t('놓으면 {0} 실행','<b>'+esc(r.name)+'</b>')+'</p>'
   +'<button type="button" class="graph-home" data-action="graphHome" title="처음 자리로 (그래프 빈 곳을 두 번 눌러도 돼요)">'+icon('core')+'<span>처음 자리</span></button></div>';
 }
-// 실행 기록 찾기 (2026-11-10). 실행 기록은 그래프에 별로 두지 않고(마스터 2026-11-12) 찾은 것만 목록으로 보인다.
-// 코어 journal.runs·search_runs 가 일지의 결말 줄에서 만든다. 화면엔 룬·시각·결과만(실패 사유 안 보냄).
-const runWhen=r=>{const d=r.at.slice(0,10),t=ymd(new Date());return (d===t?'오늘 ':d.slice(5).replace('-','/')+' ')+r.at.slice(11,16);};
-const runWord=r=>r.failed?'실패':r.state==='succeeded'?'성공':r.state==='cancelled'?'취소':r.state;
-function graphSearch() {
- if(!(state.runs||[]).length)return '';
- const f=state.found;
- return '<form class="graph-search" role="search"><label class="sr-only" for="graphQ">실행 기록 찾기</label><input id="graphQ" type="search" placeholder="기록 찾기 · 예: 최근 실패" value="'+esc(state.query||'')+'" autocomplete="off">'+button('runSearch','찾기','search','ghost')+'</form>'
-  +'<p class="graph-found" role="status">'+(f?esc(f):'')+'</p>'
-  +(state.foundRuns?.length?'<ul class="graph-results">'+state.foundRuns.map(r=>{const t=(taskRunes[r.rune_id]?.name||r.rune_id)+' · '+runWhen(r)+' · '+runWord(r);return '<li><button type="button" class="text-button'+(r.failed?' failed':'')+'" data-run="'+esc(r.job_id)+'" title="'+esc(t)+'">'+esc(t)+'</button></li>';}).join('')+'</ul>':'');
+// 메인 맨 아래 AI 비서 칸 (마스터 2026-12-03 — 찾기 칸 대신). 보내면 오른쪽 대화 서랍(chat.js)이 열려 이어서 대화한다.
+function mainAskDock() {
+ return '<div class="todo-dock main-dock"><form class="todo-add" id="mainAsk">'+icon('chat')+'<label class="sr-only" for="mainAskInput">AI 비서에게 묻기</label><input id="mainAskInput" maxlength="2000" placeholder="AI 비서에게 물어보세요" autocomplete="off" aria-describedby="mainAskNote" value="'+esc(state.askDraft||'')+'"><button type="submit" class="button primary">묻기</button></form><p id="mainAskNote" class="chat-note">보낸 말은 연결한 AI 서비스로 갑니다. 환자·거래처 정보는 적지 마세요.</p></div>';
 }
-async function loadRuns() {try{const rs=await api('run_history'),next=JSON.stringify(rs);if(next!==loadRuns.last){loadRuns.last=next;state.runs=rs;if(state.page==='core')render();}}catch(e){}}
-async function runSearch() {
- const q=($('#graphQ')?.value||'').trim(),seq=runSearch.seq=(runSearch.seq||0)+1;state.query=q;   // 늦게 온 앞 검색 답은 버린다
- if(!q){state.lit=null;state.found='';state.foundRuns=null;render();return;}
- const stage=$('.core-stage',main);stage?.classList.add('searching');state.found='찾는 중…';const st=$('.graph-found',main);if(st)st.textContent=state.found;
- try{const names=Object.fromEntries(Object.entries(taskRunes).map(([id,d])=>[id,d.name]));
-  const r=await api('run_search',{query:q,names});if(seq!==runSearch.seq)return;
-  state.lit=new Set(r.job_ids);state.foundRuns=r.runs;state.runs=r.all;loadRuns.last=JSON.stringify(r.all);   // 별도 검색한 그 묶음으로
-  const scope='최근 '+r.days+'일 실행 기록 중 최신 '+r.checked+'건'+(r.truncated?'(더 오래된 것은 찾지 않음)':'');
-  state.found=r.job_ids.length?scope+'에서 '+r.job_ids.length+'건을 찾았어요.':scope+'에서 맞는 기록을 찾지 못했어요.';}
- catch(e){if(seq!==runSearch.seq)return;state.lit=null;state.foundRuns=null;state.found='찾지 못했어요: '+e.message;}
- render();$('#graphQ')?.focus();
+function mainAsk() {
+ const i=$('#mainAskInput'),t=(i?.value||'').trim();if(!t)return;
+ if(state.aiReady===false){toast(T('대화에 쓸 AI 가 연결되지 않았어요.'));return;}
+ const r=window.VaderChat?.ask(t);if(r!==true){toast(T(r==='draft'?'대화 창에 아직 보내지 않은 글이 있어요.':'앞 질문의 답을 기다리는 중이에요.'));return;}
+ state.askDraft='';i.value='';
 }
 // 메신저 친구 — 룬보다 한 겹 바깥 공. 상태는 messenger.js 가 state.friends 에 넣는다.
 // 누르면 그 친구와의 대화 서랍. 마지막 '친구' 노드는 아이디로 찾기.
@@ -272,6 +260,12 @@ const DRIFT=.00006;   // 손을 놓으면 메신저 공은 아주 천천히 돈�
 const hubAt=wide=>wide?[2.6,-.35]:[0,-1.55];   // 넓은 창은 키워드 겹까지 룬 공과 안 겹치게
 const todoAt=wide=>wide?[-2.6,-.35]:[0,2.05];   // 할 일은 메신저 반대편 (좁은 창은 아래 — CSS has-todo 가 아래 여백을 늘린다)
 const vortex={on:false,spin:0,pull:0,gone:0};
+// 구심점 옮기기 (마스터 2026-12-03 — 메신저·파일 선택·할 일이 겹친다). 잡고 끌면 그 자리에 둔다. 넓은/좁은 창 따로, R 단위라 창 크기를 따라간다.
+// 이 PC 의 보기 설정이라 화면 저장소에 둔다. [처음 자리] 가 되돌린다.
+let graphPos={};try{graphPos=JSON.parse(localStorage.getItem('vader.graphPos'))||{};}catch(e){}
+let graphR=1,graphWide=true;
+const posOf=k=>graphPos[graphWide?'w':'n']?.[k]||[0,0];
+const savePos=()=>{try{localStorage.setItem('vader.graphPos',JSON.stringify(graphPos));}catch(e){}};
 // 성운 — 룬·메신저·할 일이 저마다의 색 구름 안에 모인다(우리은하, 마스터 2026-11-12). 크기는 그 묶음의 반지름, 짙기는 노드 수.
 // 회오리가 일면 같이 감기고 빨려든다. 데이터가 없는 묶음엔 성운도 없다.
 function nebula(stage,cls,x,y,size,count,dim){const el=$(cls,stage);if(!el)return;
@@ -281,11 +275,14 @@ function placeGraph(now=performance.now()) {
  const stage=$('.core-stage',main),core=stage&&$('.nexus',stage);if(!core)return false;
  const world=$('.graph-world',stage);world.style.transform='translate('+view.x.toFixed(1)+'px,'+view.y.toFixed(1)+'px) scale('+view.zoom.toFixed(3)+')';
  {const h=homeView();$('.graph-home',stage).classList.toggle('moved',Math.abs(viewTo.x-h.x)>2||Math.abs(viewTo.y-h.y)>2||Math.abs(viewTo.zoom-h.zoom)>.01);}
- const cx=world.clientWidth/2,cy=core.offsetTop+core.offsetHeight/2;
+ const cx0=world.clientWidth/2,cy0=core.offsetTop+core.offsetHeight/2;
  // 친구 겹이 창 폭 안에 들도록 반지름을 정한다. 좁은 창(카톡 크기)은 세로로 늘린 공 — 남는 세로 공간을 쓴다.
  const wide=world.clientWidth>=520,hub=state.msgReady?hubAt(wide):state.todos!=null?todoAt(wide):[0,0],ky=wide?1:1.35;
- const squeeze=(1-.42*vortex.pull)*(1-vortex.gone),outer=cx-44,R=Math.min(core.offsetHeight*1.05,outer/(Math.abs(hub[0])+.75))*squeeze,RF=R*.62;
+ const squeeze=(1-.42*vortex.pull)*(1-vortex.gone),outer=cx0-44,R=Math.min(core.offsetHeight*1.05,outer/(Math.abs(hub[0])+.75))*squeeze,RF=R*.62;
  const dim=1-vortex.gone,bob=state.motion?0:3;
+ graphR=R||1;graphWide=wide;
+ const co=posOf('core'),cx=cx0+co[0]*R,cy=cy0+co[1]*R;   // 파일 선택(룬 공)을 옮긴 만큼 — 원 자체와 회오리도 같이
+ core.style.translate=(cx-cx0).toFixed(1)+'px '+(cy-cy0).toFixed(1)+'px';stage.style.setProperty('--cdx',(cx-cx0).toFixed(1)+'px');stage.style.setProperty('--cdy',(cy-cy0).toFixed(1)+'px');
  // 노드는 자기 구심점(ox, oy) 둘레의 공 위에, 공마다 제 각도(yaw, pitch)로. 선은 구심점 가장자리(inner)에서 노드까지.
  const put=(el,line,p,radius,depthZ,[yaw,pitch],ox,oy,inner,phase)=>{
   const [x,y,z]=turn(p,yaw,pitch),s=FOCAL/(FOCAL-z),face=(z+1)/2,sx=x*radius*s,sy=y*radius*s*ky+Math.sin(now/1400+phase)*bob,d=Math.hypot(sx,sy)||1;
@@ -302,9 +299,9 @@ function placeGraph(now=performance.now()) {
  const rv=[state.yaw+vortex.spin,state.pitch];
  items.forEach((el,i)=>{const q=put(el,lines[i],runeDir(i,n),R,0,rv,cx,cy,core.offsetHeight*.5,i*1.9);el.style.filter='saturate('+(.25+.75*q[2]).toFixed(3)+')';});
  nebula(stage,'.neb-rune',cx,cy,R*2.7,n,dim);
- placeTodos(put,cx,cy,R,ky,dim,now,wide);
+ placeTodos(put,cx0,cy0,R,ky,dim,now,wide);
  const hubEl=$('#friend-hub',stage);if(!hubEl)return true;
- const hx=cx+hub[0]*R,hy=cy+hub[1]*R*ky+Math.sin(now/1700)*bob;hubEl.style.transform='translate('+hx.toFixed(1)+'px,'+hy.toFixed(1)+'px)';hubEl.style.opacity=dim.toFixed(3);
+ const mo=posOf('msg'),hx=cx0+(hub[0]+mo[0])*R,hy=cy0+hub[1]*R*ky+mo[1]*R+Math.sin(now/1700)*bob;hubEl.style.transform='translate('+hx.toFixed(1)+'px,'+hy.toFixed(1)+'px)';hubEl.style.opacity=dim.toFixed(3);
  const fv=[fview.yaw,fview.pitch],at={},gat={},fr=stage.querySelectorAll('.friend-node:not(.todo-node):not(.member)'),fl=stage.querySelectorAll('.friend-links line'),m=fr.length;
  fr.forEach((el,j)=>{const q=put(el,fl[j],sphere(j,m,.8,1.2),RF,-.1,fv,hx,hy,hubEl.offsetHeight*.3,j*2.3+1);if(el.dataset.friend)at[el.dataset.friend]=q;if(el.dataset.group)gat[el.dataset.group]=[q,el];});
  // 그룹 소속 친구 — 그 그룹 노드 둘레의 작은 고리. 그룹 노드가 뒤로 가면 같이 흐려진다.
@@ -325,7 +322,7 @@ function placeGraph(now=performance.now()) {
 }
 function placeTodos(put,cx,cy,R,ky,dim,now,wide) {
  const stage=$('.core-stage',main),hubEl=$('#todo-hub',stage);if(!hubEl)return;
- const at=todoAt(wide),bob=state.motion?0:3,hx=cx+at[0]*R,hy=cy+at[1]*R*ky+Math.sin(now/1900+1)*bob;
+ const at=todoAt(wide),to=posOf('todo'),bob=state.motion?0:3,hx=cx+(at[0]+to[0])*R,hy=cy+at[1]*R*ky+to[1]*R+Math.sin(now/1900+1)*bob;
  hubEl.style.transform='translate('+hx.toFixed(1)+'px,'+hy.toFixed(1)+'px)';hubEl.style.opacity=dim.toFixed(3);
  const ns=stage.querySelectorAll('.todo-node'),ls=stage.querySelectorAll('.todo-links line'),m=ns.length;
  // 구심점을 둘러싼 납작한 고리 — 카드가 구심점을 가리지 않는다. 메신저 공과 같이 천천히 돈다.
@@ -363,12 +360,20 @@ addEventListener('visibilitychange',resumeGraph);addEventListener('focus',resume
 function bindOrbit() {
  const stage=$('.core-stage.spins',main),ids=enabledIds(),n=ids.length;if(!stage)return;
  stage.oncontextmenu=e=>e.preventDefault();
- stage.ondblclick=e=>{if(!e.target.closest('button,.nexus'))graphHome();};
+ stage.ondblclick=e=>{if(!e.target.closest('button,.nexus'))graphReset();};
  // 휠: 커서 자리를 붙잡고 확대·축소 (0.5–2.5배). 목표만 바꾸고 화면은 따라간다.
  stage.onwheel=e=>{e.preventDefault();const b=stage.getBoundingClientRect(),cx=e.clientX-b.left,cy=e.clientY-b.top,z=Math.max(.5,Math.min(2.5,viewTo.zoom*Math.exp(-e.deltaY*.0015)));
   viewTo.x=cx-(cx-viewTo.x)*z/viewTo.zoom;viewTo.y=cy-(cy-viewTo.y)*z/viewTo.zoom;viewTo.zoom=z;viewMoved=true;animateGraph();};
  stage.onpointerdown=e=>{
   if(![0,1,2].includes(e.button))return;
+  // 구심점(메신저·할 일·파일 선택)을 왼쪽 버튼으로 잡고 끌면 옮긴다. 6px 안쪽이면 그대로 클릭.
+  const grab=e.button===0&&!e.shiftKey&&e.target.closest('#friend-hub,#todo-hub,.nexus');
+  if(grab){const k=grab.id==='friend-hub'?'msg':grab.id==='todo-hub'?'todo':'core',p0=posOf(k),x0=e.clientX,y0=e.clientY;let moved=false;
+   stage.onpointermove=m=>{const dx=m.clientX-x0,dy=m.clientY-y0;
+    if(!moved){if(Math.hypot(dx,dy)<6)return;moved=true;stage.setPointerCapture(e.pointerId);stage.classList.add('moving');}
+    const u=view.zoom*graphR,c=v=>Math.max(-4,Math.min(4,v));(graphPos[graphWide?'w':'n']||={})[k]=[c(p0[0]+dx/u),c(p0[1]+dy/u)];placeGraph();};
+   stage.onpointerup=stage.onpointercancel=()=>{stage.onpointermove=stage.onpointerup=stage.onpointercancel=null;stage.classList.remove('moving');if(moved)savePos();};
+   return;}
   const pan0=e.button===1||(e.button===0&&!e.shiftKey&&!e.target.closest('button,.nexus'));   // 빈 곳 = 옮기기
   const hubEl=$('.hub-node',stage),dist=el=>{const r=el.getBoundingClientRect();return Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2);};
   const friends=!pan0&&!!hubEl&&(e.target.closest('.friend-orbit,.kw-orbit,.todo-orbit')?true:e.target.closest('.orbit,.nexus')?false:dist(hubEl)<dist($('.nexus',stage)));
@@ -402,6 +407,8 @@ function homeView() {
 }
 let viewMoved=false;   // 사람이 옮기거나 확대했나 — 안 했으면 창 크기가 바뀔 때 다시 맞춘다
 function fitGraph() {if(viewMoved)return;const h=homeView();Object.assign(view,h);Object.assign(viewTo,h);placeGraph();}
+// [처음 자리]·빈 곳 두 번 클릭 — 화면과 옮긴 구심점을 함께 처음으로 (codex1 회신 1 #4)
+function graphReset() {delete graphPos[graphWide?'w':'n'];savePos();graphHome();placeGraph();}
 function graphHome() {viewMoved=false;Object.assign(viewTo,homeView());pan.vx=pan.vy=0;animateGraph();}
 function turnTo(id) {
  const ids=enabledIds(),[yaw,pitch]=aimAt(runeDir(ids.indexOf(id),ids.length));
@@ -427,7 +434,7 @@ function coreView() {
  if(!ids.length)return emptyRunes();
  if(!ids.includes(state.task)){state.task=ids[0];if(taskRunes[state.task].locked)state.dryRun=true;}
  const r=taskRunes[state.task];
- return '<section class="scene nexus-scene"><h1 class="sr-only">메인</h1>'+graphSearch()+coreStage(ids,'<div class="nexus" id="dropzone" role="button" tabindex="0" aria-label="VaderAI에 파일 놓기 또는 파일 선택" aria-disabled="'+state.busy+'"><div class="nexus-field" aria-hidden="true"></div><div class="nexus-agent" data-agent-mount></div><span class="nexus-hint">'+icon('up')+'<span>'+(state.busy?'시작하는 중':'파일 선택')+'</span></span></div>')+catalogView()+failuresView()+historyView()+'</section>';
+ return '<section class="scene nexus-scene"><h1 class="sr-only">메인</h1>'+coreStage(ids,'<div class="nexus" id="dropzone" role="button" tabindex="0" aria-label="VaderAI에 파일 놓기 또는 파일 선택" aria-disabled="'+state.busy+'"><div class="nexus-field" aria-hidden="true"></div><div class="nexus-agent" data-agent-mount></div><span class="nexus-hint">'+icon('up')+'<span>'+(state.busy?'시작하는 중':'파일 선택')+'</span></span></div>')+catalogView()+failuresView()+historyView()+mainAskDock()+'</section>';
 }
 function runesView() {
  if(!state.task)return emptyRunes();
@@ -614,7 +621,6 @@ async function watchCatalog() {
  try{const a=await api('catalog_alerts'),next=JSON.stringify(a);
   if(next!==watchCatalog.last){watchCatalog.last=next;state.catalogNotices=a.catalog_notices||[];state.exitRequired=a.exit_required||null;state.updates=a.updates||{};runesBadge();render();}}
  catch(e){}
- loadRuns();   // 기록 찾기 칸은 실행 기록이 있을 때만
  loadTodos(true);   // 다시 알릴 때가 된 카드 표시 (트레이 알림은 코어가 따로)
  setTimeout(watchCatalog,10000);
 }
@@ -623,7 +629,7 @@ async function connect() {
  try {catalog(await api('catalog'));state.connected=true;
   // 화면만 다시 열렸고 콘솔은 살아 있다 — 이어서 보여 준다 (지난 출력은 없다)
   if(state.console.alive&&!consoleSession){ensureTerminal();consoleSession=state.console.session;consoleClient=state.console.client;consoleRune=state.console.rune_id||null;consoleName={claude:'Claude Code',codex:'Codex'}[consoleClient]||consoleClient;readConsole(consoleSession);}
-  render();loadRuns();loadTodos();if(!polling){polling=true;poll();watchUpdate();watchCatalog();api('app_version').then(v=>{$('#appVersion').textContent='v'+v;}).catch(()=>{});}}
+  render();loadTodos();if(!polling){polling=true;poll();watchUpdate();watchCatalog();api('app_version').then(v=>{$('#appVersion').textContent='v'+v;}).catch(()=>{});}}
  catch(e){$('#connectionStatus').textContent=e.message;toast(e.message);}
 }
 async function openSettings() {
@@ -1577,7 +1583,7 @@ const actions={core:()=>navigate('core'),trySamples:()=>start(taskRunes[state.ta
  back:()=>navigate('core'),confirmResult,settings:openSettings,install:()=>installRune(),devMode,openClient,installClient,connectClient,stopConsole,reviewTest,allowTest,confirmInstall,aiOpenCard,aiConnect,aiCheck,aiRecommend,aiAssign,aiDisconnect,aiAdd,openAi:()=>openAssignments().catch(e=>toast(e.message)),installProject,editRune,linkSource,importRecording,attachFile,recordOpen,recordSave,recordTell,recordDiscard,recordAgain,editWith,closeDialog:()=>$('#settingsDialog').close(),connect,
  retry:()=>retry(),retryPick:async()=>{const p=await api('pick');if(p.length)await retry(p);},
  promote,dismissPromote:()=>{state.dismissed.add(state.job.id);render();},
- graphHome,runSearch,todoSnooze,todoDelete,todoRunePick,
+ graphHome:graphReset,todoSnooze,todoDelete,todoRunePick,
  todoRuneOpen:a=>{const id=a.dataset.rune;if(!taskRunes[id]){toast(T('룬 없음'));render();return;}api('todo_rune_opened',{card_id:a.dataset.id,rune_id:id}).catch(()=>{});state.task=id;if(taskRunes[id].locked)state.dryRun=true;navigate('runes');},
  todoRuneUnlink:a=>todoRuneSet(a.dataset.id,''),
  todoUnshare:async a=>{const c=(state.todos||[]).find(x=>x.id===a.dataset.id),to=shareTargets().filter(x=>(c?.shared_with||[]).includes(x));if(!to.length)return;try{state.todos=await api('todo_unshare',{card_id:a.dataset.id,account_ids:to});loadTodos.last=JSON.stringify(state.todos)+ymd(new Date());render();$('[data-action="todoShare"][data-id="'+a.dataset.id+'"]')?.focus();toast('공유를 취소했어요. 받은 쪽 목록에서도 빠져요.');}catch(e){toast(e.message);}},
@@ -1607,7 +1613,6 @@ document.addEventListener('click',async e=>{
  try {
   const a=e.target.closest('[data-action]');if(a){if(a.disabled)return;a.disabled=true;try{await actions[a.dataset.action]?.(a);}finally{a.disabled=false;}return;}
   const pr=e.target.closest('[data-project]');if(pr){state.project=pr.dataset.project;render();return;}
-  const star=e.target.closest('[data-run]');if(star){toast(star.title);return;}
   const ring=e.target.closest('[data-ring]');if(ring){ringTo(ring.dataset.ring);return;}
   const friend=e.target.closest('[data-friend]');if(friend){window.VaderMessenger?.show(friend.dataset.friend||null);return;}
   const td=e.target.closest('[data-todo]');if(td){navigate('todo');return;}
@@ -1618,12 +1623,11 @@ document.addEventListener('click',async e=>{
  }catch(err){toast(err.message);}
 });
 addEventListener('resize',()=>{if(state.page==='core'){placeGraph();fitGraph();}});
-document.addEventListener('submit',e=>{if(e.target.matches('.graph-search')){e.preventDefault();runSearch();}else if(e.target.id==='todoAdd'){e.preventDefault();todoAdd();}
+document.addEventListener('submit',e=>{if(e.target.id==='mainAsk'){e.preventDefault();mainAsk();}else if(e.target.id==='todoAdd'){e.preventDefault();todoAdd();}
  else if(e.target.id==='noteAdd'){e.preventDefault();const v=$('#noteItem').value.trim(),n=state.note;if(!v||!n)return;
   noteSave().then(()=>api('todo_note_add',{card_id:n.card,node:n.node,title:v})).then(got=>{state.note=got;render();$('#noteItem')?.focus();}).catch(err=>toast(err.message));}});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&e.target.id==='graphQ'&&state.lit){e.target.value='';runSearch();}});
 document.addEventListener('keydown',e=>{if(!e.target.closest?.('.orbit')||!['ArrowLeft','ArrowRight'].includes(e.key))return;e.preventDefault();spinRing(e.key==='ArrowLeft'?-1:1);});
-document.addEventListener('input',e=>{if(e.target.classList.contains('cell'))onLearnedInput(e.target);});
+document.addEventListener('input',e=>{if(e.target.classList.contains('cell'))onLearnedInput(e.target);else if(e.target.id==='mainAskInput')state.askDraft=e.target.value;});
 ['input','change'].forEach(t=>document.addEventListener(t,e=>{const x=e.target;if(!x.classList.contains('edit-cell'))return;
  editDraft.rows[Number(x.dataset.i)][x.dataset.k]=x.value;const s=$('#editSum');if(s&&state.job?.request){const [text,ok]=editSum(state.job.request.context);s.textContent=text;s.className='edit-sum '+(ok?'ok':'off');}}));
 document.addEventListener('click',e=>{const h=e.target.closest('[data-sort]');if(!h)return;
@@ -1663,6 +1667,7 @@ $('#accountButton').onclick=openAccount;
 window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)));
 matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',e=>{state.motion=e.matches;applyMotion();});
 window.VaderUI={notice:toast,recordingEnded,resumeGraph,receiveDrop(paths){
+ if(window.VaderMessenger?.receiveDrop(paths))return;   // 대화창에 놓은 사진
  const key=keyDrop;keyDrop=null;
  if(key&&Date.now()-key.at<10000){if(paths.length)key.take(paths[0]);return;}
  const onConsole=consoleDrop;consoleDrop=null;

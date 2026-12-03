@@ -403,6 +403,10 @@ fn handle(app: &AppHandle, worker: &Arc<Worker>, msg: Value) {
             worker.send(json!({ "re": msg["ask"], "result": [] })); // 닫는 중 — 대화상자를 새로 띄우지 않는다
         }
         ("pick", main) => pick(app, worker.clone(), main, msg),
+        ("save", _) if worker.exiting.load(Ordering::SeqCst) => {
+            worker.send(json!({ "re": msg["ask"], "result": Value::Null }));
+        }
+        ("save", main) => save(app, worker.clone(), main, msg),
         _ => {}
     }
 }
@@ -485,6 +489,19 @@ fn pick(app: &AppHandle, worker: Arc<Worker>, main: Option<WebviewWindow>, msg: 
         .map(|p| p.display().to_string())
         .collect();
         worker.send(json!({ "re": msg["ask"], "result": paths }));
+    });
+}
+
+/// 다른 이름으로 저장 (메신저 받은 사진·파일, 2026-12-03). 고른 경로만 돌려준다 — 쓰기는 일꾼이 한다. 취소면 null.
+fn save(app: &AppHandle, worker: Arc<Worker>, main: Option<WebviewWindow>, msg: Value) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut dialog = app.dialog().file().set_file_name(msg["name"].as_str().unwrap_or("VaderAI"));
+        if let Some(m) = &main {
+            dialog = dialog.set_parent(m);
+        }
+        let path = dialog.blocking_save_file().and_then(|p| p.into_path().ok()).map(|p| p.display().to_string());
+        worker.send(json!({ "re": msg["ask"], "result": path }));
     });
 }
 

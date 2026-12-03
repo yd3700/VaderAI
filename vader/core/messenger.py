@@ -35,6 +35,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
+from pathlib import Path
 
 from vader.core import account, config, messenger_image, messenger_rooms, secrets
 
@@ -96,7 +97,7 @@ _COLUMNS = (("outbox", "attachment", "TEXT"), ("peers", "features", "TEXT"),
             ("outbox", "assist_epoch", "TEXT"), ("messages", "assist_epoch", "TEXT"))
 # 비서에게 내 글 허용은 assist_perm 에만 (codex1 회신 5) — 개발 중 판의 assist_on 은 어느 가입·관계 때 켠 것인지 입증할 수 없어
 # 옮기지 않고 버린다. 새 표 이름이라 열 더하기·정리 순서가 중간에 끊겨도 옛 허용이 살아날 길이 없다.
-FEATURES = ["image1", "room1"]       # 이 앱이 받을 수 있다고 서버에 알리는 형식 — room1: 방 글
+FEATURES = ["image1", "room1", "file1"]       # 이 앱이 받을 수 있다고 서버에 알리는 형식 — room1: 방 글
 
 
 class MessengerError(RuntimeError):
@@ -288,8 +289,14 @@ def connect() -> dict:
             con.execute("UPDATE me SET registered=1, pickle=? WHERE id=1", (me.pickle(_key()),))
         _top_up(con, me, row["device"], int(status["one_time_keys"]))
         if _announced.get("device") != row["device"]:
-            _api("POST", "features", {"features": FEATURES})     # 사진을 받을 수 있다고 — 옛 앱에는 사진이 오지 않게
-            _announced["device"] = row["device"]
+            try:
+                _api("POST", "features", {"features": FEATURES})     # 사진을 받을 수 있다고 — 옛 앱에는 사진이 오지 않게
+                _announced["device"] = row["device"]
+            except account.AccountError as exc:
+                if exc.status != 400:
+                    raise
+                # 웹이 아직 file1 을 모른다(앱이 먼저 배포됨) — 아는 형식만 알리고 다음 연결 때 다시 (2026-12-03)
+                _api("POST", "features", {"features": [x for x in FEATURES if x != "file1"]})
     return {"state": "ready", "handle": status["handle"], "device": row["device"]}
 
 
@@ -380,6 +387,15 @@ def _top_up(con, me, device: str, on_server: int) -> None:
 
 # ── 친구 ──
 
+def join(handle: str, adult: bool = False) -> dict:
+    """앱 팝업에서 메신저 시작 — 만 14세 이상 확인과 @아이디 (2026-12-03, 웹 계정 화면과 같은 서버 규칙). 화면이 이어서 connect."""
+    if adult is not True:
+        raise MessengerError("만 14세 이상만 메신저를 쓸 수 있습니다.")
+    _who()
+    _api("POST", "join", {"handle": str(handle or "").strip().lower(), "adult": True})
+    return {"joined": True}
+
+
 def find(handle: str) -> dict:
     return _api("POST", "find", {"handle": handle})
 
@@ -439,6 +455,8 @@ def _list(con) -> list[dict]:
     for p in con.execute("""SELECT p.*, (SELECT max(at) FROM messages m WHERE m.peer=p.account AND m.outgoing=0
             AND m.state='received' AND m.room IS NULL) AS last, (SELECT at FROM seen s WHERE s.account=p.account) AS seen,
             (SELECT max(at) FROM messages m WHERE m.peer=p.account AND m.room IS NULL) AS active,
+            (SELECT count(*) FROM messages m WHERE m.peer=p.account AND m.outgoing=0 AND m.state='received' AND m.room IS NULL
+             AND m.at > coalesce((SELECT at FROM seen s WHERE s.account=p.account), 0)) AS unread,
             (SELECT gid FROM group_members g WHERE g.account=p.account) AS grp FROM peers p
             WHERE p.state<>'ended' OR EXISTS (SELECT 1 FROM messages m WHERE m.peer=p.account AND m.room IS NULL)
             ORDER BY p.handle""").fetchall():   # 끝난 친구도 기록이 있으면 '지난 대화' 로 (codex1 3d P2-5)
@@ -446,9 +464,11 @@ def _list(con) -> list[dict]:
                     "ready": bool(p["ed"]), "verified": bool(p["ed"]) and p["verified_ed"] == p["ed"],
                     "changed": bool(p["verified_ed"]) and p["verified_ed"] != p["ed"],
                     "last": p["last"], "seen": p["seen"],   # 받은 시각·읽은 시각 — 화면이 '안 읽음' 을 정한다
-                    "active": p["active"],   # 보내고 받은 것 중 마지막 — 대화 목록 최근순 (2026-12-02, codex1 ux 의견 3)
+                    "active": p["active"],
+                    "unread": p["unread"],   # 안 읽은 받은 글 수 — 대화 목록 이름 왼쪽 빨간 숫자 (2026-12-03)   # 보내고 받은 것 중 마지막 — 대화 목록 최근순 (2026-12-02, codex1 ux 의견 3)
                     "group": p["grp"],
                     "images": "image1" in (p["features"] or "").split(","),
+                    "files": "file1" in (p["features"] or "").split(","),
                     "keywords": _keywords(con, p["account"])})
     return out
 
@@ -546,7 +566,7 @@ def _keywords(con, peer: str, top: int = 3) -> list[str]:
     count: dict[str, int] = {}
     for r in con.execute("SELECT text FROM messages WHERE peer=? AND room IS NULL AND text IS NOT NULL ORDER BY at DESC LIMIT 300", (peer,)):
         text = _unseal(r["text"])
-        if text.startswith(SHARE_MARK) or text.startswith(messenger_image.MARK):
+        if text.startswith(SHARE_MARK) or messenger_image.app_data(text):
             continue
         for w in _WORD.findall(text):
             w = _stem(w.lower())
@@ -636,11 +656,24 @@ def _queue(con, me, row, p, text: str, attachment: str | None = None, image: tup
 # ── 사진 (2026-11-25) ──
 # 화면이 고른 사진을 먼저 다시 만들어 미리보기로 보여 주고(원본은 화면에 안 감), 사람이 [보내기] 를 누르면 그 결과를 보낸다.
 _prepared: dict = {}                  # token → (jpeg, w, h) — 메모리에만, 잠그면 비운다
+_files: dict = {}                     # token → (이름, 바이트) — 사진이 아닌 파일 (2026-12-03)
 _PREPARED_MAX = 10
 
 
-def prepare_image(data: str) -> dict:
-    """화면이 넘긴 원본(base64) → 다시 만든 JPEG 미리보기와 표. 원본 크기를 디코딩 전에 막는다."""
+def prepare_image(data: str = "", path: str = "") -> dict:
+    """화면이 넘긴 원본(base64) 또는 창에 끌어다 놓은 파일 경로 → 다시 만든 JPEG 미리보기와 표. 원본 크기를 읽기 전에 막는다.
+    경로는 창(Tauri)이 끌기를 가로채 화면이 파일을 못 받을 때만 온다 — 다시 만든 사진만 돌려주므로 원본은 화면에 안 간다."""
+    if path:
+        if not isinstance(path, str) or Path(path).suffix.lower() not in (".jpg", ".jpeg", ".png"):
+            raise MessengerError("JPG·PNG 사진만 보낼 수 있어요.")
+        try:
+            with open(path, "rb") as fh:
+                raw = fh.read(messenger_image.RAW_MAX + 1)     # 한 번 연 파일에서 상한+1 까지만 — 그사이 커져도 더 읽지 않는다
+        except OSError:
+            raise MessengerError("사진을 읽지 못했어요.") from None
+        if len(raw) > messenger_image.RAW_MAX:
+            raise MessengerError("사진은 20MB 까지 보낼 수 있어요.")
+        data = base64.b64encode(raw).decode()
     if not isinstance(data, str) or len(data) > (messenger_image.RAW_MAX * 4) // 3 + 8:
         raise MessengerError("사진은 20MB 까지 보낼 수 있어요.")
     try:
@@ -657,19 +690,60 @@ def prepare_image(data: str) -> dict:
     return {"token": token, "w": w, "h": h, "preview": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}
 
 
+def prepare_file(path: str = "", data: str = "", name: str = "") -> dict:
+    """사진이 아닌 파일 (2026-12-03) — 경로(창에 끌어다 놓기) 또는 화면이 읽은 base64. 서버 칸에 맞게 1.5MB 까지, 읽기 전에 막는다."""
+    cap = messenger_image.FILE_MAX
+    if path:
+        if not isinstance(path, str):
+            raise MessengerError("파일을 읽지 못했어요.")
+        name = name or Path(path).name
+        try:
+            with open(path, "rb") as fh:
+                raw = fh.read(cap + 1)
+        except OSError:
+            raise MessengerError("파일을 읽지 못했어요.") from None
+    else:
+        if not isinstance(data, str) or len(data) > (cap * 4) // 3 + 8:
+            raise MessengerError("파일은 1.5MB 까지 보낼 수 있어요.")
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except ValueError:
+            raise MessengerError("파일을 읽지 못했어요.") from None
+    if not raw:
+        raise MessengerError("빈 파일은 보낼 수 없어요.")
+    if len(raw) > cap:
+        raise MessengerError("파일은 1.5MB 까지 보낼 수 있어요.")
+    while len(_files) >= _PREPARED_MAX:
+        _files.pop(next(iter(_files)))
+    token, safe = str(uuid.uuid4()), messenger_image.safe_name(name)
+    _files[token] = (safe, raw)
+    return {"token": token, "name": safe, "size": len(raw), "file": True}
+
+
 def drop_prepared(token: str = "") -> None:
     """미리보기를 버린다 (취소·잠금·계정 전환). 비우면 전부."""
     if token:
         _prepared.pop(token, None)
+        _files.pop(token, None)
     else:
         _prepared.clear()
+        _files.clear()
 
 
 def send_image(account_id: str, token: str) -> dict:
     """미리보기로 확인한 사진을 친구에게. 안전 번호를 확인한, 사진을 받을 수 있는 기기에만."""
-    image = _prepared.get(token)
+    return _send_sealed(account_id, token, file=False)
+
+
+def send_file(account_id: str, token: str) -> dict:
+    """고른 파일을 친구에게 (2026-12-03). 사진과 같은 조건 + 파일을 받을 수 있는 기기에만."""
+    return _send_sealed(account_id, token, file=True)
+
+
+def _send_sealed(account_id: str, token: str, *, file: bool) -> dict:
+    image = (_files if file else _prepared).get(token)
     if image is None:
-        raise MessengerError("사진을 다시 골라 주세요.")
+        raise MessengerError("파일을 다시 골라 주세요." if file else "사진을 다시 골라 주세요.")
     with _one() as con:
         row, me = _me(con)
         p = con.execute("SELECT * FROM peers WHERE account=?", (account_id,)).fetchone()
@@ -679,10 +753,11 @@ def send_image(account_id: str, token: str) -> dict:
             raise MessengerError("친구에게만 보낼 수 있습니다.")
         if p["verified_ed"] != p["ed"]:
             raise MessengerError("안전 번호를 확인한 뒤에 보낼 수 있습니다.")
-        if "image1" not in (p["features"] or "").split(","):
-            raise MessengerError("상대가 아직 사진을 받을 수 없는 버전이에요. 상대가 앱을 업데이트하면 보낼 수 있어요.")
-        jpeg, w, h = image
-        cipher, meta = messenger_image.seal(jpeg)
+        if ("file1" if file else "image1") not in (p["features"] or "").split(","):
+            raise MessengerError("상대가 아직 파일을 받을 수 없는 버전이에요. 상대가 앱을 업데이트하면 보낼 수 있어요." if file
+                                 else "상대가 아직 사진을 받을 수 없는 버전이에요. 상대가 앱을 업데이트하면 보낼 수 있어요.")
+        body = image[1] if file else image[0]
+        cipher, meta = messenger_image.seal(body, file=file)
         upload = {"upload_id": str(uuid.uuid4()), "recipient_account": account_id, "recipient_device": p["device"],
                   "generation": p["generation"], "data": base64.b64encode(cipher).decode()}
         try:
@@ -691,17 +766,34 @@ def send_image(account_id: str, token: str) -> dict:
             if exc.status is not None:
                 raise
             attachment = _api("POST", "attach", upload)["id"]    # 응답을 잃었다 — 같은 번호·같은 바이트로 한 번 더(같은 예약)
-        _prepared.pop(token, None)
-        return _queue(con, me, row, p, messenger_image.payload(attachment, meta, w, h), attachment, (jpeg, w, h))
+        (_files if file else _prepared).pop(token, None)
+        text = (messenger_image.file_payload(attachment, meta, image[0], len(body)) if file
+                else messenger_image.payload(attachment, meta, image[1], image[2]))
+        return _queue(con, me, row, p, text, attachment, (body, None, None) if file else image)
 
 
 def image(message_id: str) -> dict:
     """저장한 사진(다시 만든 JPEG) — 화면에 그릴 data URL."""
     with _one() as con:
-        r = con.execute("SELECT data, state FROM images WHERE id=?", (message_id,)).fetchone()
+        r = con.execute("SELECT i.data, i.state, m.text FROM images i JOIN messages m ON m.id=i.id WHERE i.id=?",
+                        (message_id,)).fetchone()
         if r is None or r["state"] != "ok" or r["data"] is None:
             raise MessengerError("사진을 아직 받지 못했어요.")
+        if r["text"] is None or messenger_image.parse(_unseal(r["text"])) is None:
+            raise MessengerError("사진을 아직 받지 못했어요.")     # 파일은 미리보기로 내지 않는다 — 저장(export)만 (codex1 저장 회신 2 #2)
         return {"src": "data:image/jpeg;base64," + _unseal(r["data"])}
+
+
+def export(message_id: str) -> tuple[str, bytes]:
+    """다른 이름으로 저장할 (제안 이름, 바이트) — 받은·보낸 사진(다시 만든 JPEG)·파일 (2026-12-03)."""
+    with _one() as con:
+        r = con.execute("SELECT i.data, i.state, m.at, m.text FROM images i JOIN messages m ON m.id=i.id WHERE i.id=?",
+                        (message_id,)).fetchone()
+        if r is None or r["state"] != "ok" or r["data"] is None:
+            raise MessengerError("아직 받지 못했어요.")
+        doc = messenger_image.parse_file(_unseal(r["text"])) if r["text"] is not None else None
+        stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(r["at"]))
+        return (doc["name"] if doc else f"사진_{stamp}.jpg"), base64.b64decode(_unseal(r["data"]))
 
 
 def _fetch_images(con) -> int:
@@ -711,7 +803,9 @@ def _fetch_images(con) -> int:
     for r in con.execute("SELECT message, attachment, room FROM image_pending").fetchall():
         fetch = "room_attachment" if r["room"] else "attachment"
         msg = con.execute("SELECT text FROM messages WHERE id=?", (r["message"],)).fetchone()
-        meta = messenger_image.parse(_unseal(msg["text"])) if msg and msg["text"] is not None else None
+        text = _unseal(msg["text"]) if msg and msg["text"] is not None else ""
+        meta = messenger_image.parse(text) or messenger_image.parse_file(text)
+        is_file = meta is not None and "name" in meta
         state, data, size = "broken", None, (None, None)
         if meta is not None:
             try:
@@ -731,9 +825,14 @@ def _fetch_images(con) -> int:
                     blob = str(got.get("data") or "")
                     if len(blob) > (messenger_image.CIPHER_MAX * 4) // 3 + 8:
                         raise messenger_image.ImageRefused("사진 크기가 맞지 않아요.")
-                    jpeg = messenger_image.open_sealed(base64.b64decode(blob, validate=True), meta)
-                    jpeg, w, h = messenger_image.clean(jpeg, received=True)
-                    state, data, size = "ok", _seal(base64.b64encode(jpeg).decode()), (w, h)
+                    jpeg = messenger_image.open_sealed(base64.b64decode(blob, validate=True), meta, file=is_file)
+                    if is_file:      # 파일은 열지 않고 그대로 둔다 — 사람이 '다른 이름으로 저장' 할 때만 디스크로
+                        if len(jpeg) != meta["size"]:
+                            raise messenger_image.ImageRefused("파일 크기가 맞지 않아요.")   # 보이는 크기 = 저장할 바이트 (회신 2 #4)
+                        state, data = "ok", _seal(base64.b64encode(jpeg).decode())
+                    else:
+                        jpeg, w, h = messenger_image.clean(jpeg, received=True)
+                        state, data, size = "ok", _seal(base64.b64encode(jpeg).decode()), (w, h)
                 except (messenger_image.ImageRefused, ValueError):
                     state = "broken"
         with _tx(con):
@@ -910,7 +1009,7 @@ def _receive(con, me, known, m) -> int:
                      room, messenger_rooms.server_time(m), m.get("room_seq") if room else None,
                      epoch if isinstance(epoch, str) and len(epoch) <= 80 and not room else None))
         from vader.core.todo import SHARE_MARK
-        picture = messenger_image.parse(plain) if plain is not None else None
+        picture = (messenger_image.parse(plain) or messenger_image.parse_file(plain)) if plain is not None else None
         trusted = known["verified"] or room      # 방 멤버는 방 초대만으로 — 확인 안 된 표시는 화면이 (마스터 결정 4)
         if picture is not None and trusted:
             # 사진 — 글과 같은 거래에서 받기 대기로. 1:1 은 안전 번호를 확인한 상대의 사진만 받는다 (codex1 사진 회신)
@@ -1170,7 +1269,7 @@ def assist_mine(now: float | None = None, only: str | None = None) -> dict:
                     AND m.text IS NOT NULL AND m.at>=? AND m.at>=? ORDER BY m.at DESC LIMIT ?""",
                                  (key, since, now - ASSIST_DAYS * 86400, ASSIST_MAX)):
                 text = _unseal(r["text"])
-                if text.startswith(SHARE_MARK) or text.startswith(messenger_image.MARK) or messenger_image.parse(text) is not None:
+                if text.startswith(SHARE_MARK) or messenger_image.app_data(text):
                     continue                      # 앱끼리의 자료 — 자르기 **전에** 뺀다
                 found.append((r["at"], conv, text.strip()[:ASSIST_EACH], "me"))
             if conv in recv:
@@ -1179,7 +1278,7 @@ def assist_mine(now: float | None = None, only: str | None = None) -> dict:
                         AND m.server_at>=? AND m.assist_epoch=? AND m.at>=? ORDER BY m.at DESC LIMIT ?""",
                                      (key, recv[conv][1], _tag(recv[conv][0]["theirs"], recv[conv][0]["mine"]), now - ASSIST_DAYS * 86400, ASSIST_MAX)):
                     text = _unseal(r["text"])
-                    if text.startswith(SHARE_MARK) or text.startswith(messenger_image.MARK) or messenger_image.parse(text) is not None:
+                    if text.startswith(SHARE_MARK) or messenger_image.app_data(text):
                         continue
                     found.append((r["at"], conv, text.strip()[:ASSIST_EACH], "them"))
     found.sort(reverse=True)
@@ -1234,6 +1333,10 @@ def _message(r) -> dict:
     text = _unseal(r["text"]) if r["text"] is not None else None
     out = {"id": r["id"], "outgoing": bool(r["outgoing"]), "at": r["at"], "state": r["state"],
            "trusted": bool(r["trusted"]), "text": text}
+    doc = messenger_image.parse_file(text) if text is not None else None
+    if doc is not None:      # 파일 — 이름·크기·받은 상태만, 열쇠는 내지 않는다 (2026-12-03)
+        state = r["image_state"] or ("waiting" if r["trusted"] else "unchecked")
+        out.update(text=None, file={"state": state, "name": doc["name"], "size": doc["size"]})
     picture = messenger_image.parse(text) if text is not None else None
     if picture is not None:
         state = r["image_state"] or ("waiting" if r["trusted"] else "unchecked")

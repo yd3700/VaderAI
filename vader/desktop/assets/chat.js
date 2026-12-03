@@ -4,14 +4,14 @@
 const box=$('#chat'),stream=$('#chatStream'),input=$('#chatInput'),send=$('#chatSend'),toggle=$('#chatToggle'),line=$('#chatState'),gate=$('#chatGate'),forget=$('#chatForget');
 const docked=matchMedia('(min-width:1180px)');
 const ASK=['처음 쓰는 룬은 어떻게 시작해요?','승인은 언제 해야 해요?','광장에서 받은 룬은 어떻게 써요?'];
-let loaded=false,loading=false,waiting=false,deleting=false,armed=null,retry=null;
+let loaded=false,loading=false,waiting=false,deleting=false,armed=null,retry=null,queued=null;   // queued: 메인 칸에서 온 첫 질문 — 이력을 다 그린 뒤 보낸다
 $('#chatClose').innerHTML=icon('close');send.insertAdjacentHTML('afterbegin',icon('send'));
 
 const store=v=>{try{localStorage.setItem('vader.chat',v?'open':'');}catch(e){}};
 function open(show,focus=true){
  if(show)window.VaderMessenger?.close();   // 오른쪽 서랍은 하나만
- box.hidden=!show;document.body.classList.toggle('chat-open',show);toggle.setAttribute('aria-expanded',String(show));store(show);
- if(show){sync();if(!loaded)load();if(focus&&!input.disabled)input.focus();}else if(focus)toggle.focus();
+ box.hidden=!show;document.body.classList.toggle('chat-open',show);toggle?.setAttribute('aria-expanded',String(show));store(show);
+ if(show){sync();if(!loaded)load();if(focus&&!input.disabled)input.focus();}else if(focus)(toggle||$('#mainAskInput'))?.focus();
 }
 function status(text,bad=false){line.textContent=text||'화면 사용법을 물어보세요';line.classList.toggle('bad',bad);}
 const nearEnd=()=>stream.scrollHeight-stream.scrollTop-stream.clientHeight<48;
@@ -41,15 +41,19 @@ async function load(){
   stream.scrollTop=stream.scrollHeight;status('');
  }catch(e){status(e.message,true);}
  finally{loading=false;sync();}
+ flush();   // '앞 답 기다리는 중' 으로 다시 묻는 동안(위 return)은 닿지 않는다 — 첫 질문을 계속 쥔다
 }
 // AI 가 없으면 이력은 보여 주되 보내기는 막고, 연결 버튼을 둔다.
 function sync(){
  const ready=state.aiReady!==false;box.classList.toggle("thinking",waiting);gate.hidden=ready;const off=!ready||waiting||deleting||!loaded;input.disabled=off;send.disabled=off;forget.disabled=waiting||deleting||!loaded;
  if(!ready&&!gate.firstChild){gate.innerHTML='<span>대화에 쓸 AI 가 연결되지 않았어요.</span>';const b=document.createElement('button');b.type='button';b.className='button ghost';b.innerHTML=icon('link')+'AI 연결';b.onclick=()=>openAssignments().catch(e=>toast(e.message));gate.append(b);}
 }
+// 메인 칸에서 온 첫 질문 — 이력을 다 그린 뒤에만 보낸다. 보낼 수 없으면(이력 실패·AI 끊김) 서랍 입력칸에 초안으로 돌려준다 (codex1 회신 2)
+function flush(){if(!queued)return;const q=queued;queued=null;if(loaded&&state.aiReady!==false&&!waiting&&!deleting)say(q);else if(!input.value.trim())input.value=q;}
 async function say(text){
  text=String(text).trim();if(!text||waiting||deleting||!loaded||state.aiReady===false)return;
- waiting=true;sync();input.value='';$('.chat-intro',stream)?.remove();
+ waiting=true;sync();if(input.value.trim()===text)input.value='';   // 서랍에 남은 다른 초안(실패해 돌려준 질문)은 지우지 않는다
+ $('.chat-intro',stream)?.remove();
  const mine=bubble('me',text),pending=bubble('ai','답을 쓰는 중…','pending');pending.setAttribute('aria-busy','true');status('답을 쓰는 중…');
  try{const answer=await api('chat_say',{text});pending.remove();bubble('ai',answer);status('');}
  catch(e){pending.remove();mine.remove();                 // 서버도 답 못 받은 말을 이력에서 뺀다
@@ -66,16 +70,22 @@ async function wipe(){
   finally{deleting=false;sync();}return;}
  forget.textContent='한 번 더 누르면 지워요';armed=setTimeout(()=>{armed=null;forget.textContent='대화 지우기';},4000);
 }
-toggle.onclick=()=>open(box.hidden);
+if(toggle)toggle.onclick=()=>open(box.hidden);
 $('#chatClose').onclick=()=>open(false);
 forget.onclick=wipe;
 $('#chatForm').onsubmit=e=>{e.preventDefault();say(input.value);};
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();say(input.value);}});
 // 좁은 창에서는 업무 화면 위에 겹친다 — Escape 나 서랍 밖으로 포커스가 나가면 닫아 가려진 곳에 포커스가 숨지 않게 (codex1)
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!box.hidden&&!docked.matches&&!$('#settingsDialog').open){e.preventDefault();open(false,box.contains(document.activeElement));}});
-box.addEventListener('focusout',e=>{const to=e.relatedTarget;if(!docked.matches&&to&&!box.contains(to)&&to!==toggle)open(false,false);});
+box.addEventListener('focusout',e=>{const to=e.relatedTarget;if(!docked.matches&&to&&!box.contains(to)&&to!==toggle&&to.id!=='mainAskInput')open(false,false);});
 // 넓은 창에서 열어 두고 닫았으면 다시 열어 둔다 — 코어 다리가 붙은 뒤에
 const restore=()=>{try{if(docked.matches&&localStorage.getItem('vader.chat')==='open')open(true,false);}catch(e){}};
 VaderI18n.ready.then(restore);
-window.VaderChat={sync,close:()=>{if(!box.hidden)open(false,false);}};
+window.VaderChat={sync,close:()=>{if(!box.hidden)open(false,false);},
+ // 받지 못하면 false·'draft' — 메인 칸 초안을 그대로 둔다. 큐는 첫 로드 동안의 질문 하나뿐
+ ask:t=>{if(waiting||deleting||state.aiReady===false)return false;
+  open(true,false);   // 이력이 안 불렸으면 open 이 (다시) 부른다
+  if(queued||input.value.trim())return 'draft';   // 기다리는 질문·서랍 초안이 먼저 — 새 질문은 메인 칸에. 실패하면 빈 서랍 칸으로 돌아온다 (codex1 회신 3·4)
+  if(loaded){say(t);return true;}
+  queued=t;return true;}};
 })();

@@ -6,7 +6,6 @@
 (()=>{
 const box=$('#messenger'),stream=$('#msgStream'),form=$('#msgForm'),input=$('#msgInput'),send=$('#msgSend'),title=$('#msgTitle'),line=$('#msgState'),
  back=$('#msgBack'),avatar=$('#msgAvatar'),more=$('#msgMore'),toggle=$('#msgToggle'),badge=$('#msgBadge');
-const docked=matchMedia('(min-width:1180px)');
 const ms={state:null,handle:null,error:null,friends:[],groups:[],renaming:null,groupsOpen:false,peer:null,history:[],safety:null,found:null,busy:false,armed:null,epoch:0,
  rooms:[],room:null,making:false,pick:new Set(),membersOpen:false};   // 그룹 채팅방 (2026-11-26) — room 이 있으면 방 대화
 const drafts={};
@@ -159,11 +158,12 @@ function drawTalks(out){
  if(!items.length){out.append(el('p','chat-note',ms.q?'찾는 대화가 없어요.':'아직 대화가 없어요. [친구] 탭에서 친구를 누르면 대화를 시작해요.'));return;}
  const ul=el('ul','msg-list');items.forEach(x=>ul.append(x.li));out.append(ul);
 }
+// 이름 왼쪽 빨간 숫자 — 안 읽은 글 수 (마스터 2026-12-03). 99 넘으면 99+
+function named(name,n){const w=el('span','msg-name');if(n>0){const c=el('span','msg-count',n>99?'99+':String(n));c.dataset.raw='';c.setAttribute('aria-label',VaderI18n.t('새 메시지 {0}',n));w.append(c);}w.append(name);return w;}
 function roomRow(r){
- const li=el('li','msg-row'),b=btn('','roomOpen','msg-person',{room:r.id}),name=el('span','msg-handle',r.name);name.dataset.raw='';
- b.append(el('span','friend-orb room-orb',String(r.members.filter(x=>x.state==='joined').length)),name);
- const t=r.state==='ended'?'기록만 보기':r.unread?VaderI18n.t('새 메시지 {0}',r.unread):'';
- if(t)b.append(el('small',r.unread?'new':'muted',t));b.append(el('time','msg-when',when(r.last)));li.append(b);return li;
+ const li=el('li','msg-row room-row'),b=btn('','roomOpen','msg-person',{room:r.id}),name=el('span','msg-handle',r.name);name.dataset.raw='';
+ b.append(el('span','friend-orb room-orb',String(r.members.filter(x=>x.state==='joined').length)),named(name,r.unread));
+ if(r.state==='ended')b.append(el('small','muted','기록만 보기'));b.append(el('time','msg-when',when(r.last)));li.append(b);return li;
 }
 function drawFriends(out){
  const named=new Set(ms.groups.map(g=>g.id)),inGroup=g=>f=>f.state==='accepted'&&f.group===g.id;
@@ -263,40 +263,47 @@ function drawRoom(r){
  if(!r){stream.append(el('p','chat-note','이 방은 더 이상 열 수 없어요.'));status('');return;}
  const joined=r.members.filter(x=>x.state==='joined'),unchecked=joined.filter(x=>!x.me&&!x.verified),old=joined.filter(x=>!x.me&&!x.ready);
  status(r.state!=='joined'?VaderI18n.word('나온 방이에요 · 기록만 볼 수 있어요'):VaderI18n.t('{0}명',joined.length)+(unchecked.length?' · '+VaderI18n.t('안전 번호 확인 안 된 멤버 {0}',unchecked.length):''),!!unchecked.length,true);
- if(r.state==='joined')stream.append(roomPanel(r),assistToggle('room:'+r.id));
+ if(r.state==='joined')stream.append(roomPanel(r));
  if(r.state==='joined'&&unchecked.length){const w=el('p','msg-room-warn','안전 번호를 확인하지 않은 멤버가 있어요. 방 초대만으로 대화하므로 민감한 내용은 확인한 뒤에 보내세요.');stream.append(w);}
  if(r.state==='joined'&&old.length)stream.append(el('p','chat-note',VaderI18n.t('{0}명은 앱을 업데이트해야 이 방 글을 받아요',old.length)));
  if(!ms.history.length)stream.append(el('p','chat-note msg-empty','아직 주고받은 메시지가 없어요.'));
  ms.history.forEach(m=>stream.append(bubble(m,true)));
 }
-function roomPanel(r){
+// 접힌 줄 하나 — 제목·비서 상태를 한눈에, 누르면 펼친다 (2026-12-03 마스터 요청: 드릴다운/업). 방·1:1 같은 모양, 펼침은 함께 기억
+function settingsPanel(label,conv,items){
  const d=el('details','msg-room-panel');d.open=ms.membersOpen;d.ontoggle=()=>{ms.membersOpen=d.open;};
- const joined=r.members.filter(x=>x.state==='joined');
- d.append(el('summary',null,VaderI18n.t('멤버 {0} · 방 설정',joined.length)));
+ const assist=assistToggle(conv),s=el('summary',null,label);
+ if(ms.assistReady)s.append(el('small','muted',VaderI18n.word(ms.assist.includes(conv)?'비서 켜짐':'비서 꺼짐')));
+ d.append(s,...items.slice(0,1),assist,...items.slice(1));
+ return d;
+}
+function roomPanel(r){
+ const joined=r.members.filter(x=>x.state==='joined'),items=[];
  const ul=el('ul','msg-members');
  r.members.forEach(x=>{const li=el('li');li.append(el('span','friend-orb',(x.handle||'?')[0].toUpperCase()),el('span','msg-handle','@'+(x.handle||'알 수 없음')));
   const tags=[x.me?'나':'',x.account_id===r.owner?'방장':'',x.state==='invited'?'초대 중':!x.me&&!x.verified?'확인 안 됨':''].filter(Boolean);
   if(tags.length)li.append(el('small',tags.includes('확인 안 됨')?'warn':'muted',tags.map(t=>VaderI18n.word(t)).join(' · ')));
   if(r.mine&&!x.me)li.append(btn('내보내기','roomKick','text-button',{room:r.id,id:x.account_id}));
   ul.append(li);});
- d.append(ul);
+ items.push(ul);
  const rn=el('form','msg-room-rename');
  rn.innerHTML='<label class="sr-only" for="roomRename">방 이름</label><div class="chat-box"><input id="roomRename" maxlength="30" autocomplete="off" placeholder="방 이름"><button class="button ghost" type="submit">이름 저장</button></div><p class="chat-note">이름은 이 PC 에만 보여요. 메신저를 다른 PC 로 옮기면 멤버 이름으로 돌아가요.</p>';
  queueMicrotask(()=>{const i=$('#roomRename');if(i&&!i.value&&r.named)i.value=r.name;});
  rn.onsubmit=async e=>{e.preventDefault();try{ms.rooms=await call('messenger_room_rename',{room:r.id,name:$('#roomRename').value});publish();draw();status('방 이름을 바꿨어요');}catch(e){}};
- d.append(rn);
+ items.push(rn);
  if(r.mine){const out=ms.friends.filter(f=>f.state==='accepted'&&!r.members.some(x=>x.account_id===f.account_id));
   if(out.length){const inv=el('div','chat-box msg-room-invite'),sel=el('select','select');sel.id='roomInvitePick';sel.setAttribute('aria-label','초대할 친구');
-   out.forEach(f=>sel.append(new Option('@'+(f.handle||''),f.account_id)));inv.append(sel,btn('초대','roomInvite','button ghost',{room:r.id}));d.append(inv);}}
- d.append(btn('방 나가기','roomLeave','text-button danger',{room:r.id}));
- return d;
+   out.forEach(f=>sel.append(new Option('@'+(f.handle||''),f.account_id)));inv.append(sel,btn('초대','roomInvite','button ghost',{room:r.id}));items.push(inv);}}
+ items.push(btn('방 나가기','roomLeave','text-button danger',{room:r.id}));
+ return settingsPanel(VaderI18n.t('멤버 {0} · 방 설정',joined.length),'room:'+r.id,items);
 }
 function row(f,talk=false){
  const li=el('li','msg-row'),handle='@'+(f.handle||'알 수 없음');
  if(f.state==='accepted'||f.state==='ended'){
-  const b=btn('','open','msg-person',{id:f.account_id});b.append(el('span','friend-orb',(f.handle||'?')[0].toUpperCase()),el('span','msg-handle',handle));
-  const t=f.state==='ended'?'기록만 보기':f.changed?'키 바뀜':!f.ready?'상대가 메신저를 열면 대화할 수 있어요':!f.verified?'안전 번호 확인 필요':unread(f)?'새 메시지':'';
-  if(t)b.append(el('small',f.changed?'warn':unread(f)?'new':'muted',t));if(talk)b.append(el('time','msg-when',when(f.active)));li.append(b);
+  const b=btn('','open','msg-person',{id:f.account_id}),n=unread(f)?Math.max(1,f.unread||0):0;
+  b.append(el('span','friend-orb',(f.handle||'?')[0].toUpperCase()),named(el('span','msg-handle',handle),n));
+  const t=f.state==='ended'?'기록만 보기':f.changed?'키 바뀜':!f.ready?'상대가 메신저를 열면 대화할 수 있어요':!f.verified?'안전 번호 확인 필요':'';
+  if(t)b.append(el('small',f.changed?'warn':'muted',t));if(talk)b.append(el('time','msg-when',when(f.active)));li.append(b);
   if(!talk&&f.state==='accepted'&&ms.groups.length)li.append(groupPick(f));return li;}
  li.append(el('span','msg-handle',handle));
  if(f.state==='blocked')li.append(btn('차단 해제','unblock','text-button',{id:f.account_id}));
@@ -304,11 +311,26 @@ function row(f,talk=false){
  else li.append(el('small','muted','답을 기다리는 중'),btn('취소','remove','text-button',{id:f.account_id}));
  return li;
 }
+// 메신저 시작 팝업 (2026-12-03) — 웹 계정 화면과 같은 안내·같은 서버 규칙(join). 웹으로 가지 않는다
+function openJoin(){
+ const d=modal('<form id="msgJoin">'+heading('메신저 시작')
+  +'<p class="dialog-copy">아이디를 아는 사람과 친구를 맺고 대화합니다. 대화는 PC 사이에서 암호화되어, 운영자도 내용을 읽을 수 없습니다.</p>'
+  +'<p class="dialog-copy">서버가 아는 것: 누가 누구와 친구인지, 누가 언제 얼마만큼 보냈는지. 서버는 받는 PC 가 가져갈 때까지 암호문만 맡아 둡니다. 30일 안에 가져가지 않으면 더는 받을 수 없고, 매일 한 번 하는 정리 때 지웁니다. 환자 정보 같은 업무 자료는 보내지 마세요. 메신저는 계정당 PC 한 대에서 씁니다.</p>'
+  +'<div class="settings-field"><label for="joinHandle">내 아이디</label><input id="joinHandle" required autocomplete="off" spellcheck="false" maxlength="20" pattern="[a-z][a-z0-9_]{2,19}" placeholder="예: kim_buy" autofocus>'
+  +'<p class="chat-note">영어 소문자로 시작하는 3~20자. 소문자·숫자·밑줄(_)만 씁니다. 친구는 이 아이디를 정확히 알아야 나를 찾을 수 있어요. 한 번 쓴 아이디는 바꾼 뒤에도 다른 사람이 쓸 수 없어요.</p></div>'
+  +'<label class="check"><input type="checkbox" id="joinAdult" required> 만 14세 이상이며, 위 안내를 읽었습니다.</label>'
+  +'<p id="dialogError" role="alert"></p><div class="actions"><button type="submit" class="button primary">메신저 시작</button></div></form>');
+ const h=$('#joinHandle',d);h.oninput=()=>{const v=h.value.toLowerCase();if(v!==h.value)h.value=v;};
+ $('#msgJoin',d).onsubmit=async e=>{e.preventDefault();const go=$('#msgJoin button[type=submit]',d);go.disabled=true;
+  try{await api('messenger_join',{handle:h.value,adult:$('#joinAdult',d).checked});d.close();ms.state=null;ms.error=null;draw();tick();}
+  catch(err){$('#dialogError',d).textContent=err.message;go.disabled=false;h.focus();}};
+}
 function gateNote(){
  const p=el('div','chat-gate msg-gate');
- p.append(el('span',null,{not_joined:'메신저를 쓰려면 웹 계정 화면에서 만 14세 이상 확인 후 @아이디를 정해 주세요. 정한 뒤 아래 \'다시 확인\' 을 누르세요.',
+ p.append(el('span',null,{not_joined:'메신저를 쓰려면 만 14세 이상 확인과 @아이디가 필요해요.',
   other_pc:'다른 PC 에서 이 계정의 메신저를 쓰고 있었어요. 이 PC 로 옮기면 그 PC 의 지난 대화는 이 PC 로 오지 않고, 아직 받지 못한 메시지는 사라져요. 친구들은 안전 번호를 다시 확인해야 해요.',
   off:(ms.error?ms.error+' ':'')+'로그인과 인터넷 연결을 확인해 주세요.'}[ms.state]||'메신저에 연결하는 중…'));
+ if(ms.state==='not_joined')p.append(btn('메신저 시작','join','button primary'));   // 웹으로 가지 않고 이 창에서 (2026-12-03)
  if(ms.state==='other_pc')p.append(btn('이 PC 로 메신저 옮기기','move','button primary'));   // 안내를 읽고 두 번 눌러 확인 (2026-11-25)
  if(ms.state&&ms.state!=='ready')p.append(btn('다시 확인','retry'));
  return p;
@@ -318,9 +340,8 @@ function drawTalk(f){
  if(!f){stream.append(el('p','chat-note','이 대화는 더 이상 열 수 없어요.'));status('');return;}
  status(f.state!=='accepted'?'친구가 아니에요 · 기록만 볼 수 있어요':!f.ready?'상대가 아직 메신저를 열지 않았어요':f.verified?'안전 번호 확인됨':f.changed?'상대의 키가 바뀌었어요':'안전 번호를 확인해 주세요',f.changed);
  const showSafety=f.state==='accepted'&&f.ready&&(!f.verified||ms.safety?.open);
- if(f.state==='accepted'&&f.verified&&!showSafety)stream.append(btn('안전 번호 다시 보기','safety','text-button msg-safety-link'));
  if(showSafety)stream.append(safetyPanel(f));
- if(f.state==='accepted'&&f.verified)stream.append(assistToggle('dm:'+f.account_id));
+ if(f.state==='accepted'&&f.verified)stream.append(settingsPanel(VaderI18n.word('대화 설정'),'dm:'+f.account_id,showSafety?[]:[btn('안전 번호 다시 보기','safety','text-button msg-safety-link')]));
  if(!ms.history.length&&f.verified)stream.append(el('p','chat-note msg-empty','아직 주고받은 메시지가 없어요.'));
  ms.history.forEach(m=>stream.append(bubble(m)));
 }
@@ -347,35 +368,42 @@ function photo(m){
  if(m.image.state!=='ok'){f.append(el('span','msg-photo-note',PHOTO[m.image.state]||PHOTO.broken));return f;}
  const img=document.createElement('img');img.alt=m.outgoing?'보낸 사진':'받은 사진';
  if(m.image.w&&m.image.h)img.style.aspectRatio=m.image.w+' / '+m.image.h;
- const show=src=>{img.src=src;img.onclick=()=>viewPhoto(src,img.alt);};
+ const show=src=>{img.src=src;img.onclick=()=>viewPhoto(src,img.alt,m.id);};
  if(photoCache.has(m.id))show(photoCache.get(m.id));
  else api('messenger_image',{message_id:m.id}).then(r=>{photoCache.set(m.id,r.src);if(photoCache.size>40)photoCache.delete(photoCache.keys().next().value);show(r.src);}).catch(()=>{f.replaceChildren(el('span','msg-photo-note',PHOTO.waiting));});
- img.tabIndex=0;img.onkeydown=e=>{if(e.key==='Enter'&&img.src)viewPhoto(img.src,img.alt);};
+ img.tabIndex=0;img.onkeydown=e=>{if(e.key==='Enter'&&img.src)viewPhoto(img.src,img.alt,m.id);};
  f.append(img);return f;
 }
-function viewPhoto(src,alt){
+// 저장 — 이 PC 의 '다른 이름으로 저장' 창 (2026-12-03). 고른 곳에만 쓴다
+async function saveAs(id){try{const r=await api('messenger_save',{message_id:id});if(r.saved)status(VaderI18n.t('{0} 로 저장했어요',r.name),false,true);}catch(e){status(e.message,true);}}
+function viewPhoto(src,alt,id){
  const v=el('div','msg-viewer');v.setAttribute('role','dialog');v.setAttribute('aria-label',alt);
- const img=document.createElement('img');img.src=src;img.alt=alt;v.append(img,el('span','msg-viewer-hint','누르거나 Esc 로 닫기'));
+ const img=document.createElement('img');img.src=src;img.alt=alt;
+ const fig=el('div','msg-viewer-body'),dl=btn('','','button primary msg-viewer-save');dl.innerHTML=icon('down');dl.append(el('span',null,'다운로드'));
+ dl.onclick=e=>{e.stopPropagation();saveAs(id);};fig.append(img,dl);v.append(fig,el('span','msg-viewer-hint','누르거나 Esc 로 닫기'));
  const close=()=>{v.remove();document.removeEventListener('keydown',esc);};const esc=e=>{if(e.key==='Escape')close();};
  v.onclick=close;document.addEventListener('keydown',esc);document.body.append(v);
 }
 // 보내기 전: 코어가 다시 만든 미리보기만 보인다(원본은 화면에 안 남김). 확인한 사진만 보낸다.
 const shots=$('#msgShots'),photoBtn=$('#msgPhoto'),fileIn=$('#msgFile');
 ms.shots=[];
-const PHOTO_MAX=20*1024*1024,SHOTS_MAX=10;
+const PHOTO_MAX=20*1024*1024,SHOTS_MAX=10,FILE_MAX=1572848;   // FILE_MAX = 코어 messenger_image.FILE_MAX (서버 칸 1.5MiB − 태그)
 function canPhoto(){if(ms.room)return roomOf(ms.room)?.state==='joined'&&!ms.busy;const f=ms.peer&&friend(ms.peer);return !!f&&f.state==='accepted'&&f.verified&&!ms.busy;}
 async function addPhotos(files){
  const f=ms.peer&&friend(ms.peer);
  if(!canPhoto())return status(ms.room?'들어가 있는 방에만 보낼 수 있어요':!f||f.state!=='accepted'?'친구에게만 보낼 수 있어요':'안전 번호를 확인한 뒤에 보낼 수 있어요',true);
  if(!ms.room&&!f.images)return status('상대가 아직 사진을 받을 수 없는 버전이에요. 상대가 앱을 업데이트하면 보낼 수 있어요.',true);
- const peer=draftKey();
+ const peer=draftKey(),read=file=>new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',',2)[1]||'');r.onerror=()=>bad(new Error('파일을 읽지 못했어요.'));r.readAsDataURL(file);});
  for(const file of [...files]){
-  if(ms.shots.length>=SHOTS_MAX){status(VaderI18n.t('사진은 한 번에 {0}장까지 보낼 수 있어요',SHOTS_MAX),true);break;}
-  if(!['image/jpeg','image/png'].includes(file.type)){status('JPG·PNG 사진만 보낼 수 있어요.',true);continue;}
-  if(file.size>PHOTO_MAX){status('사진은 20MB 까지 보낼 수 있어요.',true);continue;}
+  if(ms.shots.length>=SHOTS_MAX){status(VaderI18n.t('한 번에 {0}개까지 보낼 수 있어요',SHOTS_MAX),true);break;}
+  const path=typeof file==='string'?file:'';   // 창이 끌기를 가로채면 경로만 온다 — 형식·크기는 코어가 본다
+  // JPG·PNG 는 사진(다시 만든 미리보기), 그 밖은 파일(이름·크기만, 받는 쪽은 저장만) — 2026-12-03
+  const pic=path?/\.(jpe?g|png)$/i.test(path):['image/jpeg','image/png'].includes(file.type);
+  if(!pic&&!ms.room&&!f.files){status('상대가 아직 파일을 받을 수 없는 버전이에요. 상대가 앱을 업데이트하면 보낼 수 있어요.',true);continue;}
+  if(!path&&file.size>(pic?PHOTO_MAX:FILE_MAX)){status(pic?'사진은 20MB 까지 보낼 수 있어요.':'파일은 1.5MB 까지 보낼 수 있어요.',true);continue;}
   try{
-   const data=await new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',',2)[1]||'');r.onerror=()=>bad(new Error('사진을 읽지 못했어요.'));r.readAsDataURL(file);});
-   const p=await api('messenger_prepare_image',{data});
+   const p=pic?await api('messenger_prepare_image',path?{path}:{data:await read(file)})
+    :await api('messenger_prepare_file',path?{path}:{data:await read(file),name:file.name});
    if(draftKey()!==peer){api('messenger_drop_image',{token:p.token}).catch(()=>{});return;}
    ms.shots.push(p);drawShots();
   }catch(e){status(e.message,true);}
@@ -385,11 +413,14 @@ function dropShots(){for(const s of ms.shots)api('messenger_drop_image',{token:s
 function drawShots(){
  shots.hidden=!ms.shots.length;shots.replaceChildren();if(!ms.shots.length)return;
  const row=el('div','msg-shot-row');
- ms.shots.forEach((s,i)=>{const t=el('div','msg-shot');const img=document.createElement('img');img.src=s.preview;img.alt=VaderI18n.t('보낼 사진 {0}',i+1);
-  const x=btn('×','shotRemove','msg-shot-x',{i:String(i)});x.setAttribute('aria-label',VaderI18n.t('사진 {0} 빼기',i+1));t.append(img,x);row.append(t);});
- const f=friend(ms.peer),r=ms.room&&roomOf(ms.room);
- const label=r?VaderI18n.t('{0} 에 사진 {1}장 보내기',r.name,ms.shots.length):VaderI18n.t('@{0} 님에게 사진 {1}장 보내기',f?.handle||'',ms.shots.length);
- shots.append(row,el('p','msg-shot-warn','사진 속 환자 이름·등록번호·얼굴은 가려지지 않아요. 기관에서 허용한 자료만 보내세요.'),
+ ms.shots.forEach((s,i)=>{const t=el('div','msg-shot'+(s.file?' msg-shot-file':''));
+  if(s.file){t.innerHTML=icon('file');const n=el('span','msg-shot-name',s.name);n.dataset.raw='';t.append(n,el('small','muted',size(s.size)));}
+  else{const img=document.createElement('img');img.src=s.preview;img.alt=VaderI18n.t('보낼 사진 {0}',i+1);t.append(img);}
+  const x=btn('×','shotRemove','msg-shot-x',{i:String(i)});x.setAttribute('aria-label',VaderI18n.t('{0}번째 빼기',i+1));t.append(x);row.append(t);});
+ const f=friend(ms.peer),r=ms.room&&roomOf(ms.room),docs=ms.shots.some(s=>s.file);
+ const label=docs?(r?VaderI18n.t('{0} 에 {1}개 보내기',r.name,ms.shots.length):VaderI18n.t('@{0} 님에게 {1}개 보내기',f?.handle||'',ms.shots.length))
+  :r?VaderI18n.t('{0} 에 사진 {1}장 보내기',r.name,ms.shots.length):VaderI18n.t('@{0} 님에게 사진 {1}장 보내기',f?.handle||'',ms.shots.length);
+ shots.append(row,el('p','msg-shot-warn',docs?'사진·파일 속 환자 이름·등록번호는 가려지지 않아요. 기관에서 허용한 자료만 보내세요.':'사진 속 환자 이름·등록번호·얼굴은 가려지지 않아요. 기관에서 허용한 자료만 보내세요.'),
   (()=>{const a=el('div','msg-shot-acts'),go=btn(label,'shotSend','button primary');if(r)go.dataset.raw='';a.append(go,btn('취소','shotCancel','button ghost'));return a;})());
 }
 async function sendShots(){
@@ -397,7 +428,7 @@ async function sendShots(){
  ms.busy=true;syncCompose();
  // 응답을 기다리는 사이 다른 대화로 갔으면 그 결과를 지금 대화에 넣지 않는다 (codex1 사진 회신 2 P1-3)
  try{while(ms.shots.length&&ep===ms.epoch){const s=ms.shots[0];
-   const m=await api(room?'messenger_room_send_image':'messenger_send_image',room?{room,token:s.token}:{account_id:peer,token:s.token});
+   const kind=s.file?'file':'image',m=await api(room?'messenger_room_send_'+kind:'messenger_send_'+kind,room?{room,token:s.token}:{account_id:peer,token:s.token});
    ms.shots=ms.shots.filter(x=>x.token!==s.token);if(ep!==ms.epoch)break;merge(m);drawShots();draw();}}
  catch(e){if(ep===ms.epoch)status(e.message,true);}
  finally{ms.busy=false;syncCompose();drawShots();}
@@ -406,10 +437,11 @@ photoBtn.innerHTML=icon('image');
 photoBtn.onclick=()=>{if(canPhoto())fileIn.click();else addPhotos([]);};
 fileIn.onchange=()=>{const files=[...fileIn.files];fileIn.value='';addPhotos(files);};
 // 끌어다 놓기는 대화창 안에서만 — 룬 실행용 드롭(메인)과 섞이지 않게 여기서 멈춘다
-const hasFiles=e=>[...(e.dataTransfer?.types||[])].includes('Files');
+// 앱 창(Tauri)이 쏘는 끌기는 빈 dataTransfer 다 — 파일은 경로로 receiveDrop 에 온다
+const hasFiles=e=>{const t=[...(e.dataTransfer?.types||[])];return !t.length||t.includes('Files');};
 box.addEventListener('dragover',e=>{if(!(ms.peer||ms.room)||!hasFiles(e))return;e.preventDefault();e.stopPropagation();box.classList.add('dropping');});
 box.addEventListener('dragleave',e=>{if(!box.contains(e.relatedTarget))box.classList.remove('dropping');});
-box.addEventListener('drop',e=>{box.classList.remove('dropping');if(!(ms.peer||ms.room)||!hasFiles(e))return;e.preventDefault();e.stopPropagation();addPhotos(e.dataTransfer.files);});
+box.addEventListener('drop',e=>{box.classList.remove('dropping');if(!(ms.peer||ms.room)||!hasFiles(e))return;e.preventDefault();e.stopPropagation();if(e.dataTransfer.files.length)addPhotos(e.dataTransfer.files);else ms.dropAt=Date.now();});
 input.addEventListener('paste',e=>{const files=[...(e.clipboardData?.files||[])].filter(f=>f.type.startsWith('image/'));if(files.length){e.preventDefault();addPhotos(files);}});
 // 할 일 공유 글(코어 todo.SHARE_MARK)은 말풍선에 '할 일' 로 — 글자 그대로 보이지 않게.
 const SHARE='\u2063vader-todo:';
@@ -423,10 +455,18 @@ function roomMeta(m){
  if(!m.outgoing)return m.state==='received'&&!m.trusted?'확인 안 된 멤버':'';
  return [m.unread?VaderI18n.t('안 읽음 {0}',m.unread):'',m.missed?VaderI18n.t('{0}명 못 받음',m.missed):''].filter(Boolean).join(' · ');
 }
+// 파일 말풍선 (2026-12-03) — 이름·크기. 누르면 바로 '다른 이름으로 저장'. 열지 않는다
+const size=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+const FILE={waiting:'파일 받는 중…',expired:'기한이 지나 받지 못한 파일',broken:'손상돼 저장할 수 없는 파일',unchecked:'안전 번호 확인 전에 받은 파일은 저장하지 않아요'};
+function fileCard(m){
+ const ok=m.file.state==='ok',b=el(ok?'button':'div','msg-file');if(ok){b.type='button';b.onclick=()=>saveAs(m.id);b.title=VaderI18n.word('눌러서 다른 이름으로 저장');}
+ b.innerHTML=icon('file');const t=el('span','msg-file-text'),n=el('span','msg-file-name',m.file.name);n.dataset.raw='';
+ t.append(n,el('small','muted',ok?size(m.file.size)+' · '+VaderI18n.word('저장'):VaderI18n.word(FILE[m.file.state]||FILE.broken)));b.append(t);if(ok)b.insertAdjacentHTML('beforeend',icon('down'));return b;
+}
 function bubble(m,room=false){
  const d=el('div','msg '+(m.outgoing?'me':'ai')+(m.state==='failed'?' failed':'')+(m.state==='unreadable'?' unreadable':''));
  if(room&&!m.outgoing){const who=el('span','msg-from','@'+(m.handle||'알 수 없음'));d.append(who);}
- if(m.image){d.classList.add('msg-image');const body=el('div','msg-body');body.append(el('span','sr-only',m.outgoing?'나: ':'상대: '),photo(m));d.append(body);
+ if(m.image||m.file){d.classList.add(m.file?'msg-doc':'msg-image');const body=el('div','msg-body');body.append(el('span','sr-only',m.outgoing?'나: ':'상대: '),m.file?fileCard(m):photo(m));d.append(body);
   const note=STATES[m.state]||(room?roomMeta(m):!m.outgoing&&!m.trusted?'안전 번호 확인 전에 받음':'');
   d.append(el('small','msg-meta',(note?VaderI18n.word(note)+' · ':'')+new Date(m.at*1000).toLocaleTimeString(VaderI18n.lang==='en'?'en-US':'ko-KR',{hour:'2-digit',minute:'2-digit'})));return d;}
  const body=el('div','msg-body');body.append(el('span','sr-only',m.outgoing?'나: ':'상대: '));
@@ -495,6 +535,7 @@ async function act(b){
   if(ms.armed!=='del:'+g.id){ms.armed='del:'+g.id;b.textContent='한 번 더 누르면 지워요';setTimeout(()=>{if(ms.armed==='del:'+g.id){ms.armed=null;b.textContent='지우기';}},4000);return;}
   ms.armed=null;try{ms.groups=await call('messenger_group_delete',{gid:g.id});await loadFriends();status(VaderI18n.t('{0} 그룹을 지웠어요. 친구 관계는 그대로예요.',g.name),false,true);}catch(e){}return;}
  if(m==='retry'){ms.state=null;ms.error=null;draw();return tick();}
+ if(m==='join')return openJoin();
  if(m==='shotSend')return sendShots();
  if(m==='shotCancel')return dropShots();
  if(m==='shotRemove'){const s=ms.shots.splice(Number(b.dataset.i),1)[0];if(s)api('messenger_drop_image',{token:s.token}).catch(()=>{});return drawShots();}
@@ -588,13 +629,12 @@ box.addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(!b||b.d
 form.onsubmit=e=>{e.preventDefault();say();};
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();say();}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!box.hidden&&ms.tool&&!ms.peer&&!ms.room){e.preventDefault();e.stopImmediatePropagation();const k=ms.tool;ms.tool=null;ms.q='';ms.found=null;draw();$('.msg-tool[data-tool="'+k+'"]',stream)?.focus();}},true);
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!box.hidden&&!docked.matches&&!$('#settingsDialog').open){e.preventDefault();open(false,box.contains(document.activeElement));}});
-box.addEventListener('focusout',e=>{const to=e.relatedTarget;if(!docked.matches&&to&&!box.contains(to)&&to!==toggle&&!to.closest?.('[data-friend]'))open(false,false);});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick();if((ms.peer||ms.room)&&!box.hidden)refreshTalk(ms.epoch);}});
 const start=()=>tick();
 VaderI18n.ready.then(start);
 // 트레이에서 다시 열면: 숨은 동안 코어가 받아 둔 메시지를 친구 목록·대화에 바로 보인다
 const wake=async()=>{await tick();if(ms.state==='ready')await loadFriends().catch(()=>{});if((ms.peer||ms.room)&&!box.hidden)refreshTalk(ms.epoch);};
-window.VaderMessenger={show,showRoom,wake,close:()=>{if(!box.hidden)open(false,false);},
+window.VaderMessenger={show,showRoom,wake,
+ receiveDrop:paths=>{const at=ms.dropAt;ms.dropAt=0;if(!at||Date.now()-at>10000)return false;addPhotos(paths);return true;},close:()=>{if(!box.hidden)open(false,false);},
  aiChanged:()=>{ms.assist=null;ms.assistSeq=(ms.assistSeq||0)+1;if(!box.hidden&&(ms.peer||ms.room))draw();}};   // 기본 AI 가 바뀌었다 — 스위치의 '보낼 곳' 을 다시 읽는다 (codex1 회신 2 #4)
 })();

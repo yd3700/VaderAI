@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import time
 import webbrowser
 from threading import Lock, Thread
@@ -140,6 +141,7 @@ class DesktopAPI:
                 'account_web': lambda: webbrowser.open(f'{account.site()}/{config.ui_lang()}/account/'),   # 로그인 방법 연결·계정 합치기는 웹 계정 화면에서
                 # 메신저 (3단계 3c). 잠긴 동안은 위의 문에서 막힌다 — 받아 오기(sync)도 화면이 열려 있을 때만.
                 'messenger_connect': messenger.connect,
+                'messenger_join': messenger.join,   # 앱 팝업에서 메신저 시작 (만 14세 확인 + @아이디, 2026-12-03)
                 'messenger_move': messenger.move,
                 'messenger_friends': messenger.friends,
                 'messenger_find': messenger.find,
@@ -155,7 +157,10 @@ class DesktopAPI:
                 'messenger_prepare_image': messenger.prepare_image,
                 'messenger_drop_image': messenger.drop_prepared,
                 'messenger_send_image': messenger.send_image,
+                'messenger_prepare_file': messenger.prepare_file,   # 파일 (2026-12-03) — 1.5MB, 받는 쪽은 저장만
+                'messenger_send_file': messenger.send_file,
                 'messenger_image': messenger.image,
+                'messenger_save': self._messenger_save,   # 다른 이름으로 저장 (2026-12-03) — 고른 경로에만 쓴다
                 'messenger_groups': messenger.groups,
                 'messenger_group_save': messenger.group_save,
                 'messenger_group_delete': messenger.group_delete,
@@ -178,6 +183,7 @@ class DesktopAPI:
                 'messenger_room_send': messenger_rooms.send,
                 'messenger_room_resend': messenger_rooms.resend,
                 'messenger_room_send_image': messenger_rooms.send_image,
+                'messenger_room_send_file': messenger_rooms.send_file,
                 'messenger_room_read': messenger_rooms.mark_read,
                 'todo_share_room': todo.share_room,
                 'todo_unshare_room': todo.unshare_room,
@@ -489,6 +495,31 @@ class DesktopAPI:
             return True
         return self._chat(_refuse('답이 온 뒤에 지워 주세요.'), forget)
 
+    def _messenger_save(self, message_id):
+        # 저장 창을 띄운 사이 잠그거나 로그아웃했으면 쓰지 않는다. 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 끼워
+        # 쓰다 실패해도 고른 기존 파일은 그대로 둔다 (codex1 저장 회신 1)
+        name, data = messenger.export(str(message_id or ''))
+        path = self._window.save_as(name)
+        if not path:
+            return {'saved': False}
+        messenger._live()
+        target, tmp = Path(path), None
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.vader-', suffix='.part', delete=False) as fh:
+                tmp = Path(fh.name)
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            with self._door, self._mark:     # 잠금·로그아웃(_door)·종료(_mark)가 세대를 올리는 것과 한 걸음으로 (codex1 저장 회신 2 #3)
+                messenger._live()
+                os.replace(tmp, target)
+        except OSError:
+            raise messenger.MessengerError('저장하지 못했어요. 다른 폴더를 골라 주세요.') from None
+        finally:
+            if tmp is not None and tmp.exists():
+                tmp.unlink(missing_ok=True)
+        return {'saved': True, 'name': target.name}
+
     def _pick(self, kind='file'):
         return list(self._window.pick(folder=kind == 'dir', multiple=kind == 'file') or [])
 
@@ -616,7 +647,7 @@ CHAT_FACTS = """화면 구성 (VaderAI 데스크톱):
 - 창의 X 를 누르면 창만 숨고 작업 표시줄 트레이에서 계속 실행됩니다(메신저 알림을 받음). 끄려면 트레이 아이콘을 오른쪽 클릭해 `종료` 를 누릅니다
 - `메신저`: 웹 계정 화면에서 만 14세 이상 확인 후 @아이디를 정하면 쓸 수 있습니다. 상대의 아이디를 정확히 알아야 찾을 수 있고, 친구 요청을 상대가 수락해야 대화합니다. 처음 대화하기 전에 **안전 번호**(60자리)를 전화나 직접 만나 상대 화면과 같은지 확인해야 보낼 수 있습니다. 대화는 두 PC 사이에서만 풀리게 암호화됩니다. 메신저는 계정당 PC 한 대에서 쓰고, PC 를 바꾸려면 웹 계정 화면에서 예전 PC 의 메신저를 해제합니다. 메인 3D 그래프의 민트색 원들이 친구이고, 그 바깥의 #낱말은 이 PC 의 대화에서 자주 나온 키워드입니다(이 PC 안에서만 셉니다). **당신은 메신저 대화 내용을 볼 수 없습니다.**
 - 왼쪽 세로 메뉴의 화면들:
-  - `메인` — 3D 그래프에서 룬을 고르고(빈 곳을 끌면 화면이 옮겨지고, 노드를 잡고 끌거나 오른쪽 끌기로 그 공만 돌리고 — 룬 공과 메신저 공은 따로 돈다 — 휠로 확대·축소) 처리할 파일을 그래프 위에 끌어다 놓거나 가운데 `파일 선택` 으로 시작합니다. `연습 실행` 을 켜면 연습 모드로 돌고, 실제 저장 동작은 그 룬의 연습 정책을 따릅니다. **처음 쓰는 룬은 연습 실행으로 한 번 돌려 보세요.** 일부 룬은 `시작 페이지` 칸이 있습니다 메인 위쪽 `기록 찾기` 칸에 '최근 실패'·'어제'·룬 이름을 넣으면 최근 7일 실행 기록 중 맞는 것이 목록으로 나옵니다(실행 기록은 그래프에 별로 그리지 않습니다). 그래프의 `할 일` 구심점 둘레에는 다시 알릴 것·오늘 할 일부터 최대 8개가 보이고, 누르면 할 일 화면이 열립니다. 메신저 구심점은 메신저가 연결돼 있을 때만 보입니다
+  - `메인` — 3D 그래프에서 룬을 고르고(빈 곳을 끌면 화면이 옮겨지고, 룬·친구 노드를 잡고 끌거나 오른쪽 끌기로 그 공만 돌리고 — 룬 공과 메신저 공은 따로 돈다 — 휠로 확대·축소. 구심점인 `메신저`·`파일 선택`·`할 일` 은 잡고 끌면 그 자리로 옮겨지고, 오른쪽 아래 `처음 자리` 나 빈 곳 두 번 클릭이 화면과 구심점 위치를 처음으로 되돌립니다) 처리할 파일을 그래프 위에 끌어다 놓거나 가운데 `파일 선택` 으로 시작합니다. `연습 실행` 을 켜면 연습 모드로 돌고, 실제 저장 동작은 그 룬의 연습 정책을 따릅니다. **처음 쓰는 룬은 연습 실행으로 한 번 돌려 보세요.** 일부 룬은 `시작 페이지` 칸이 있습니다 메인 맨 아래 `AI 비서에게 물어보세요` 칸에 적고 `묻기` 를 누르면 이 대화 창이 열려 이어서 대화합니다(실행 기록·업무 파일은 이 대화에서 보지 못합니다). 그래프의 `할 일` 구심점 둘레에는 다시 알릴 것·오늘 할 일부터 최대 8개가 보이고, 누르면 할 일 화면이 열립니다. 메신저 구심점은 메신저가 연결돼 있을 때만 보입니다
   - `할 일` — 하루 할 일을 카드로 적고 끝내거나 미룹니다. 미루기는 다시 알릴 때(1시간 뒤·내일 아침 9시·다음 주 월요일 9시·직접 고르기)를 골라야 끝나고, 그때 트레이 알림이 옵니다(앱이 꺼져 있었으면 다음에 켤 때). 카드는 이 PC 에 암호화해 둡니다. 맨 아래 `폰에서 보기` → [폰 연결 시작] 으로 나온 연결 코드를 폰(웹의 /ko/todo/)에 치면 그 폰이 할 일을 보고 끝냄·미루기를 할 수 있습니다(PC 가 켜져 있을 때 반영). `말로 정리` 칸에 말하면 그 말과 열린 할 일(제목·날짜·알림 시각)을 연결된 AI 로 보내 추가·끝냄·미루기를 제안받고, 고른 것만 적용합니다(AI 는 지우지 못함). 이 대화창에서는 할 일을 읽거나 바꾸지 못합니다. 지우기는 한 번 더 묻습니다
   - `내 룬` — 설치된 룬 목록과 그 아래 `룬 설치` 버튼. 룬을 고르면 `이 룬으로 시작`(메인으로 가서 실행), `설정`, `매핑 관리`(이온엠 입고 룬만) 가 있고, 아직 승인하지 않은 룬에만 `승인` 이 보입니다. 승인하지 않은 룬은 연습 실행만 됩니다. 룬 파일이 바뀌면 다시 승인해야 합니다
   - `제작소` — 개발 모드에서 Claude Code·Codex 로 룬을 만들고 고치는 곳입니다. 화면 조작 녹화도 여기서 합니다
@@ -905,6 +936,11 @@ class _PyWindow:
         import webview
         kind = webview.FileDialog.FOLDER if folder else webview.FileDialog.OPEN
         return self._w.create_file_dialog(kind, allow_multiple=multiple, file_types=tuple(types))
+
+    def save_as(self, name):
+        import webview
+        got = self._w.create_file_dialog(webview.FileDialog.SAVE, save_filename=name)
+        return (got[0] if isinstance(got, (list, tuple)) else got) or None
 
     def badge_open(self, rec):
         import webview

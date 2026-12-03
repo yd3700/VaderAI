@@ -75,7 +75,7 @@
 .core-stage.turning,.core-stage.turning .nexus{cursor:grabbing}
 .core-stage .nexus{margin:0 auto}
 .orbit{position:absolute;inset:0;pointer-events:none}
-.orbit:after{content:"";position:absolute;left:50%;top:calc(var(--cy) + var(--core-size)*.81 + 34px);width:150px;height:26px;transform:translateX(-50%);border-radius:50%;background:radial-gradient(ellipse,rgba(var(--rune-rgb),.42),transparent 70%);filter:blur(7px);transition:background .6s}
+.orbit:after{content:"";position:absolute;left:calc(50% + var(--cdx,0px));top:calc(var(--cy) + var(--cdy,0px) + var(--core-size)*.81 + 34px);width:150px;height:26px;transform:translateX(-50%);border-radius:50%;background:radial-gradient(ellipse,rgba(var(--rune-rgb),.42),transparent 70%);filter:blur(7px);transition:background .6s}
 /* 룬 그래프 — 자리·크기·깊이는 app.js placeGraph 가 매 프레임 정한다. 원(z 2) 앞의 노드는 3, 뒤는 1 */
 .core-stage .nexus{z-index:2}
 .graph-links{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:1}

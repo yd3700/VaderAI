@@ -86,8 +86,9 @@ def test_the_facts_name_every_menu_and_header_button_on_screen():
     pages = re.findall(r"\['\w+','([^']+)'\]", re.search(r"const pages = \[(.*?)\];", app).group(1))
     rail = (ASSETS / "index.html").read_text(encoding="utf-8").split('<aside class="rail">')[1].split("</aside>")[0]
     buttons = re.findall(r'<button id="(?:accountButton|aiButton|chatToggle|msgToggle)"[^>]*>.*?<span class="rail-label">([^<]+)<', rail)
-    assert len(pages) == 5 and len(buttons) == 3          # 대화 서랍은 꺼 두었다 (메신저만)
-    assert 'id="chatToggle"' not in rail and 'src="chat.js"' not in (ASSETS / "index.html").read_text(encoding="utf-8")
+    assert len(pages) == 5 and len(buttons) == 3          # 머리 '대화' 버튼은 없다 — 대화 서랍은 메인 맨 아래 칸이 연다 (2026-12-03)
+    assert 'id="chatToggle"' not in rail and 'src="chat.js"' in (ASSETS / "index.html").read_text(encoding="utf-8")
+    assert "id=\"mainAsk\"" in app and "VaderChat?.ask" in app
     missing = [name for name in pages + buttons if f"`{name}`" not in CHAT_FACTS]
     assert missing == []
 

@@ -634,3 +634,24 @@ def test_leaving_and_rejoining_a_room_ends_the_assistant_permission_even_unread(
     server.rooms[room]["members"][people["dara"]["account"]] = {"state": "invited", "read": 0}   # 이 PC 가 꺼진 사이 내보내졌다 다시 초대됨
     messenger_rooms.accept(room)                                  # 목록을 한 번도 안 보고 바로 수락해도
     assert messenger.assist_list() == []
+
+
+def test_files_in_a_room_reach_every_member_only_when_all_can_take_them(three):
+    """방 파일 (2026-12-03) — 받을 멤버가 모두 file1 일 때만. 받은 쪽은 이름·크기만 보이고 저장하면 같은 바이트."""
+    server, people, be, room = three
+    be("gana")
+    messenger_rooms.rooms()
+    token = messenger.prepare_file(data=base64.b64encode(b"TEST,1\n").decode(), name="TEST 단가.csv")["token"]
+    with messenger._one() as con:
+        con.execute("UPDATE room_members SET features='image1,room1' WHERE account=?", (people["mara"]["account"],))
+    with pytest.raises(messenger.MessengerError, match="1명은 앱을 업데이트"):
+        messenger_rooms.send_file(room, token)
+    with messenger._one() as con:
+        con.execute("UPDATE room_members SET features='image1,room1,file1' WHERE account=?", (people["mara"]["account"],))
+    sent = messenger_rooms.send_file(room, token)
+    assert sent["file"] == {"state": "ok", "name": "TEST 단가.csv", "size": 7} and sent["text"] is None
+    for name in ("dara", "mara"):
+        be(name)
+        messenger.sync()
+        [m] = messenger_rooms.history(room)
+        assert m["file"]["state"] == "ok" and messenger.export(m["id"]) == ("TEST 단가.csv", b"TEST,1\n")

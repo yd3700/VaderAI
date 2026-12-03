@@ -704,9 +704,10 @@ def test_read_mark_survives_restart_and_only_moves_forward(talking):
     messenger.sync()
     last = messenger.friends()[0]["last"]
     assert last and messenger.friends()[0]["seen"] is None
+    assert messenger.friends()[0]["unread"] == 1             # 대화 목록 빨간 숫자 (2026-12-03)
     messenger.mark_seen(gana, last)
     messenger.mark_seen(gana, last - 100)                    # 늦게 온 예전 표시는 되돌리지 않는다
-    assert messenger.friends()[0]["seen"] == last
+    assert messenger.friends()[0]["seen"] == last and messenger.friends()[0]["unread"] == 0
 
 
 def test_active_counts_my_own_sent_message_for_the_recent_order(talking):
@@ -974,7 +975,7 @@ def test_a_photo_is_remade_sent_to_a_checked_friend_and_stored_on_both_sides(tal
     prepared = messenger.prepare_image(_photo())
     assert (prepared["w"], prepared["h"]) == (2048, 1365) and prepared["preview"].startswith("data:image/jpeg;base64,")
     dara_device = server.accounts[people["dara"]["account"]]["device"]
-    assert server.devices[dara_device]["features"] == ["image1", "room1"]      # 연결할 때 사진을 받을 수 있다고 알렸다
+    assert server.devices[dara_device]["features"] == ["image1", "room1", "file1"]      # 연결할 때 사진·파일을 받을 수 있다고 알렸다
     server.devices[dara_device]["features"] = []                     # 옛 앱이라면
     messenger.friends()
     with pytest.raises(messenger.MessengerError, match="받을 수 없는 버전"):
@@ -1008,6 +1009,60 @@ def test_photos_that_are_not_still_jpeg_or_png_or_are_too_big_are_refused(world)
     with pytest.raises(messenger.MessengerError, match="20MB"):
         messenger.prepare_image("A" * (28 * 1024 * 1024))
 
+
+
+def test_a_photo_dropped_on_the_window_arrives_as_a_path(world, tmp_path):
+    """앱 창은 끌기를 가로채 경로만 준다 — 그 경로의 사진도 다시 만든 미리보기로, 사진이 아니면 읽지 않는다."""
+    server, people, be = world
+    be("gana")
+    pic = tmp_path / "끌어온.png"
+    pic.write_bytes(base64.b64decode(_photo(300, 200)))
+    assert messenger.prepare_image(path=str(pic))["preview"].startswith("data:image/jpeg;base64,")
+    for bad, why in ((tmp_path / "secret.txt", "JPG·PNG"), (tmp_path / "없음.jpg", "읽지 못")):
+        if bad.suffix == ".txt":
+            bad.write_text("x")
+        with pytest.raises(messenger.MessengerError, match=why):
+            messenger.prepare_image(path=str(bad))
+    big = tmp_path / "큰.jpg"
+    big.write_bytes(b"x" * (20 * 1024 * 1024 + 1))
+    with pytest.raises(messenger.MessengerError, match="20MB"):
+        messenger.prepare_image(path=str(big))
+
+
+def test_a_sent_photo_saves_where_the_person_picks(talking, tmp_path, monkeypatch):
+    """사진 [다운로드] — 다른 이름으로 저장 창에서 고른 곳에만 쓴다. 취소하면 아무것도 안 쓴다 (2026-12-03)."""
+    from unittest.mock import MagicMock
+    from vader.desktop import host
+    server, people, be = talking
+    be("gana")
+    m = messenger.send_image(people["dara"]["account"], messenger.prepare_image(_photo(300, 200, "JPEG"))["token"])
+    name, data = messenger.export(m["id"])
+    assert name.startswith("사진_") and name.endswith(".jpg") and data[:2] == bytes([0xFF, 0xD8])
+    api = host.DesktopAPI(MagicMock())
+    api._window = MagicMock()
+    api._window.save_as.return_value = None
+    assert api._messenger_save(m["id"]) == {"saved": False}
+    api._window.save_as.return_value = str(tmp_path / "고른.jpg")
+    assert api._messenger_save(m["id"]) == {"saved": True, "name": "고른.jpg"}
+    assert (tmp_path / "고른.jpg").read_bytes() == data
+    with pytest.raises(messenger.MessengerError, match="받지 못"):
+        messenger.export("없는-번호")
+    # 창을 띄운 사이 잠갔다 — 고른 기존 파일을 건드리지 않는다
+    keep = tmp_path / "기존.jpg"
+    keep.write_bytes(b"old")
+    api._window.save_as.return_value = str(keep)
+    messenger.set_alive(lambda: False)
+    try:
+        with pytest.raises(messenger.Stopped):
+            api._messenger_save(m["id"])
+    finally:
+        messenger.set_alive(None)
+    assert keep.read_bytes() == b"old"
+    # 쓰다 실패 — 기존 내용 그대로, 임시 파일도 남지 않는다
+    monkeypatch.setattr(host.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("디스크 가득")))
+    with pytest.raises(messenger.MessengerError, match="저장하지 못"):
+        api._messenger_save(m["id"])
+    assert keep.read_bytes() == b"old" and not list(tmp_path.glob(".vader-*"))
 
 def test_a_tampered_photo_is_marked_broken_not_shown(talking):
     server, people, be = talking
@@ -1566,3 +1621,103 @@ def test_a_turn_off_that_lands_while_old_revokes_are_flushed_cancels_the_waiting
     messenger.flush_revokes()
     be("dara")
     assert messenger.recv_status(gana)["theirs"] is None
+
+
+def test_join_from_the_app_popup_needs_the_age_check_and_sends_the_handle(world):
+    """메신저 시작 팝업 (2026-12-03) — 만 14세 확인 없으면 서버에 가지 않고, 있으면 소문자 아이디로 서버 join."""
+    server, people, be = world
+    be("gana")
+    got = []
+    server.post_join = lambda who, b: got.append(b) or {"joined": True}
+    with pytest.raises(messenger.MessengerError, match="14세"):
+        messenger.join("Kim_Buy", adult=False)
+    assert got == []
+    assert messenger.join(" Kim_Buy ", adult=True) == {"joined": True}
+    assert got == [{"handle": "kim_buy", "adult": True}]
+
+
+def test_a_file_goes_sealed_to_a_checked_friend_and_is_only_saved_not_opened(talking, tmp_path):
+    """파일 (2026-12-03) — 1.5MB 까지, 파일을 받을 수 있는 친구에게만, 서버엔 암호문만. 받은 쪽은 이름·크기만 보고 저장한다.
+    열쇠 든 설명은 비서·키워드에 넣지 않는다."""
+    from vader.core import messenger_image
+    server, people, be = talking
+    be("gana")
+    doc = tmp_path / "TEST 견적.xlsx"
+    doc.write_bytes(b"PK TEST xlsx")
+    prepared = messenger.prepare_file(path=str(doc))
+    assert prepared["name"] == "TEST 견적.xlsx" and prepared["size"] == doc.stat().st_size
+    for bad, why in ((tmp_path / "빈.txt", "빈 파일"), (tmp_path / "큰.bin", "1.5MB"), (tmp_path / "없음.pdf", "읽지 못")):
+        if bad.name == "빈.txt":
+            bad.write_bytes(b"")
+        elif bad.name == "큰.bin":
+            bad.write_bytes(b"x" * (messenger_image.FILE_MAX + 1))
+        with pytest.raises(messenger.MessengerError, match=why):
+            messenger.prepare_file(path=str(bad))
+    dara_device = server.accounts[people["dara"]["account"]]["device"]
+    server.devices[dara_device]["features"] = ["image1", "room1"]     # 파일을 모르는 옛 앱
+    messenger.friends()
+    with pytest.raises(messenger.MessengerError, match="파일을 받을 수 없는 버전"):
+        messenger.send_file(people["dara"]["account"], prepared["token"])
+    server.devices[dara_device]["features"] = ["image1", "room1", "file1"]
+    assert messenger.friends()[0]["files"] is True
+    sent = messenger.send_file(people["dara"]["account"], prepared["token"])
+    assert sent["text"] is None and sent["file"] == {"state": "ok", "name": "TEST 견적.xlsx", "size": doc.stat().st_size}
+    stored = base64.b64decode(next(iter(server.attachments.values()))["data"])
+    assert b"TEST" not in stored                                          # 서버엔 암호문만
+    be("dara")
+    messenger.sync()
+    [got] = [m for m in messenger.history(people["gana"]["account"]) if m.get("file")]
+    assert got["file"]["state"] == "ok" and got["text"] is None
+    assert messenger.export(got["id"]) == ("TEST 견적.xlsx", doc.read_bytes())
+    with pytest.raises(messenger.MessengerError):
+        messenger.image(got["id"])                                         # 파일은 미리보기로 내지 않는다
+    assert not server.attachments
+    with messenger._one() as con:
+        texts = [messenger._unseal(r["text"]) for r in con.execute("SELECT text FROM messages WHERE text IS NOT NULL")]
+    assert texts and all(messenger_image.app_data(t) for t in texts)       # 비서·키워드가 거르는 글
+    with messenger._one() as con:
+        assert messenger._keywords(con, people["gana"]["account"]) == []
+
+
+def test_an_older_web_that_does_not_know_files_still_lets_the_messenger_open(world, monkeypatch):
+    """앱이 웹보다 먼저 배포돼 file1 을 거절해도 메신저는 열리고, 아는 형식(사진·방)만 알린다 (2026-12-03)."""
+    server, people, be = world
+    real = server.post_features
+
+    def old_web(who, b):
+        if "file1" in b["features"]:
+            refuse(400, "잘못된 요청입니다.")
+        return real(who, b)
+    server.post_features = old_web
+    messenger._announced.clear()
+    be("gana")
+    assert messenger.connect()["state"] == "ready"
+    device = server.accounts[people["gana"]["account"]]["device"]
+    assert server.devices[device]["features"] == ["image1", "room1"] and not messenger._announced
+
+
+def test_a_file_whose_bytes_differ_from_its_stated_size_is_marked_broken(talking, monkeypatch):
+    """보이는 크기와 저장할 바이트가 다르면 그 파일만 손상으로 (codex1 저장 회신 2 #4)."""
+    from vader.core import messenger_image
+    server, people, be = talking
+    be("gana")
+    token = messenger.prepare_file(data=base64.b64encode(b"TEST 1234").decode(), name="TEST.txt")["token"]
+    real = messenger_image.file_payload
+    monkeypatch.setattr(messenger_image, "file_payload", lambda a, m, n, s: real(a, m, n, s + 1))
+    messenger.send_file(people["dara"]["account"], token)
+    be("dara")
+    messenger.sync()
+    [got] = [m for m in messenger.history(people["gana"]["account"]) if m.get("file")]
+    assert got["file"]["state"] == "broken"
+
+
+
+def test_a_file_note_looks_like_app_data_to_an_older_app():
+    """옛 앱(0.1.52)은 MARK 로 시작하는 글을 비서·키워드에서 빼고, 사진 parse 는 파일 설명을 사진으로 보지 않는다 (codex1 회신 3).
+    같은 기록을 옛 앱으로 열어도 열쇠 든 파일 설명이 AI 로 가지 않는다."""
+    from vader.core import messenger_image
+    cipher, meta = messenger_image.seal(b"TEST", file=True)
+    note = messenger_image.file_payload("att-1", meta, "TEST.pdf", 4)
+    assert note.startswith(messenger_image.MARK)            # 0.1.52 의 비서·키워드 거르기: text.startswith(messenger_image.MARK)
+    assert messenger_image.parse(note) is None              # 사진으로 받지 않는다(받기 대기·미리보기 없음)
+    assert messenger_image.parse_file(note)["name"] == "TEST.pdf"
