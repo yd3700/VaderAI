@@ -12,6 +12,12 @@ const drafts={};
 let timer=0,delay=5000,ticks=0,lastPublished='',running=null;
 $('#msgClose').innerHTML=icon('close');back.innerHTML=icon('back');send.insertAdjacentHTML('afterbegin',icon('send'));
 line.setAttribute('role','status');
+// 맨 아래 따라가기 (카톡처럼, 마스터 2026-12-04) — 바닥에 있거나 내가 보내면 최신 글을 보인다. 위로 올려 읽는 중이면 끌어내리지 않고 [새 메시지 ↓].
+const jump=document.createElement('button');jump.type='button';jump.className='button msg-jump';jump.dataset.m='jumpEnd';jump.textContent='새 메시지 ↓';jump.hidden=true;form.prepend(jump);
+const toEnd=()=>{stream.scrollTop=stream.scrollHeight;};
+stream.addEventListener('scroll',()=>{if(!(ms.peer||ms.room))return;ms.follow=stream.scrollHeight-stream.scrollTop-stream.clientHeight<48;if(ms.follow)jump.hidden=true;});
+stream.addEventListener('load',e=>{if(e.target.tagName==='IMG'&&ms.follow&&(ms.peer||ms.room))toEnd();},true);   // 늦게 뜬 사진
+new ResizeObserver(()=>{if(ms.follow&&(ms.peer||ms.room))toEnd();}).observe(stream);                           // 입력칸·사진 미리보기가 커질 때
 
 // 어디까지 읽었나 — 이 PC·이 계정의 메신저 저장소(코어)에. 화면에 실제로 그린 받은 메시지의 시각까지만 읽음으로 (codex1 3d P2-3).
 // 화면 저장소(localStorage)는 앱을 끄면 지워져 다시 켤 때마다 '새 메시지' 로 돌아왔다 (2026-11-09). seen 은 답을 기다리는 동안의 사본.
@@ -45,7 +51,7 @@ function open(show,focus=true){
 }
 const focusHere=()=>(ms.peer||ms.room?(input.disabled?stream:input):($('#msgFind')||stream)).focus();
 const draftKey=()=>ms.room?'room:'+ms.room:ms.peer;
-function leave(){ms.assist=null;ms.assistSeq=(ms.assistSeq||0)+1;if(ms.shots?.length)dropShots();photoCache.clear();if(draftKey())drafts[draftKey()]=input.value;ms.epoch++;ms.history=[];ms.safety=null;ms.armed=null;}
+function leave(){ms.follow=true;ms.lastId=null;ms.todoAt=null;ms.todoDone=null;jump.hidden=true;ms.assist=null;ms.assistSeq=(ms.assistSeq||0)+1;if(ms.shots?.length)dropShots();photoCache.clear();if(draftKey())drafts[draftKey()]=input.value;ms.epoch++;ms.history=[];ms.safety=null;ms.armed=null;}
 const roomOf=id=>ms.rooms.find(r=>r.id===id);
 async function showRoom(id){
  leave();ms.peer=null;ms.room=id;input.value=drafts['room:'+id]||'';
@@ -61,11 +67,13 @@ async function show(id){
 // 상태 줄은 [data-raw] — 여기서 한 번만 번역한다. 이름이 낀 문장은 부르는 쪽이 VaderI18n.t 로 만들고 ready=true (codex1 2단계 4차)
 function status(text,bad=false,ready=false){line.textContent=ready?text:VaderI18n.word(text);line.classList.toggle('bad',bad);}
 
-// 대화 다시 읽기 — 이 epoch 의 상대일 때만 화면에 쓴다.
+// 대화 다시 읽기 — 이 epoch 의 상대일 때만 화면에 쓴다. 읽음은 이 창이 앞에 있을 때만 (다른 앱에서 일하는 중엔 알림만, codex1 회신 2 #3)
+const seeing=()=>!document.hidden&&document.hasFocus();
+window.addEventListener('focus',()=>{if((ms.peer||ms.room)&&!box.hidden)refreshTalk(ms.epoch);});
 async function refreshTalk(ep){
  if(ms.room){const room=ms.room;
   try{const h=await api('messenger_room_history',{room});if(ep!==ms.epoch)return;ms.history=h;draw();
-   if(!box.hidden&&!document.hidden&&h.some(m=>!m.outgoing))api('messenger_room_read',{room}).then(moved=>{if(moved)loadRooms();}).catch(()=>{});}
+   if(!box.hidden&&seeing()&&h.some(m=>!m.outgoing))api('messenger_room_read',{room}).then(moved=>{if(moved)loadRooms();}).catch(()=>{});}
   catch(e){if(ep===ms.epoch)status(e.message,true);}
   return;}
  const peer=ms.peer;if(!peer)return;
@@ -73,7 +81,7 @@ async function refreshTalk(ep){
   const h=await api('messenger_history',{account_id:peer});if(ep!==ms.epoch)return;
   ms.history=h;const f=friend(peer);
   if(f?.ready&&!f.verified&&ms.safety?.peer!==peer){const s=await api('messenger_safety',{account_id:peer});if(ep!==ms.epoch)return;ms.safety={peer,number:s.number};}
-  draw();if(!box.hidden&&!document.hidden)markShown(peer);
+  draw();if(!box.hidden&&seeing())markShown(peer);
  }catch(e){if(ep===ms.epoch)status(e.message,true);}
 }
 
@@ -84,7 +92,15 @@ function draw(){
  const f=ms.peer&&friend(ms.peer),r=ms.room&&roomOf(ms.room),view=ms.room?'room:'+ms.room:ms.peer||'list',same=stream.dataset.view===view;
  if(view==='list'&&same&&ms.state==='ready'&&ms.tool==='search'&&document.activeElement?.id==='msgSearch'&&$('.msg-results',stream)){fillResults($('.msg-results',stream));return;}   // 받는 중에도 검색칸을 갈아 끼우지 않는다
  const find=$('#msgFind'),findValue=find?.value,findFocus=document.activeElement===find;
- const top=stream.scrollTop,atEnd=stream.scrollHeight-top-stream.clientHeight<48;
+ const top=stream.scrollTop,talk=!!(ms.peer||ms.room);
+ // 위로 올려 읽는 중이면 첫 보이는 말풍선을 기준으로 — 앞쪽 글이 빠지거나 사진 높이가 달라도 읽던 글이 그대로 (codex1 회신 2 #6)
+ const box0=stream.getBoundingClientRect().top,anchor=talk&&same&&ms.follow===false?[...stream.querySelectorAll('.msg[data-id]')].find(e=>e.getBoundingClientRect().bottom>box0):null,
+  anchorId=anchor?.dataset.id,anchorAt=anchor&&anchor.getBoundingClientRect().top-box0;
+ const tf=document.activeElement?.id==='msgTodoTitle'?[document.activeElement.selectionStart,document.activeElement.selectionEnd]:null;
+ if(!same){ms.follow=true;ms.lastId=null;jump.hidden=true;}
+ const last=talk?ms.history[ms.history.length-1]:null;
+ if(talk&&same&&!ms.follow&&last&&last.id!==ms.lastId&&!last.outgoing)jump.hidden=false;
+ ms.lastId=last?.id||null;
  back.hidden=!(ms.peer||ms.room);more.hidden=!(f&&f.state==='accepted');
  title.textContent=r?r.name:f?'@'+f.handle:ms.peer||ms.room?'대화':'메신저';
  if(r)title.dataset.raw='';else delete title.dataset.raw;
@@ -93,7 +109,10 @@ function draw(){
  stream.textContent='';stream.dataset.view=view;
  if(ms.room)drawRoom(r);else if(ms.peer)drawTalk(f);else drawList();
  const again=$('#msgFind');if(again&&findValue!=null){again.value=findValue;if(findFocus)again.focus();}
- stream.scrollTop=ms.peer||ms.room?(!same||atEnd?stream.scrollHeight:top):(same?top:0);
+ stream.scrollTop=talk?(ms.follow!==false?stream.scrollHeight:top):(same?top:0);
+ const again2=anchorId&&[...stream.querySelectorAll('.msg[data-id]')].find(e=>e.dataset.id===anchorId);
+ if(again2)stream.scrollTop+=again2.getBoundingClientRect().top-stream.getBoundingClientRect().top-anchorAt;
+ const tt=tf&&$('#msgTodoTitle',stream);if(tt){tt.focus({preventScroll:true});tt.setSelectionRange(...tf);}
  syncCompose();
 }
 // 친구 줄 오른쪽의 그룹 고르기 (마스터 2026-11-19) — 목록에서 바로 넣고 뺀다. 바꾸면 바로 저장.
@@ -429,7 +448,7 @@ async function sendShots(){
  // 응답을 기다리는 사이 다른 대화로 갔으면 그 결과를 지금 대화에 넣지 않는다 (codex1 사진 회신 2 P1-3)
  try{while(ms.shots.length&&ep===ms.epoch){const s=ms.shots[0];
    const kind=s.file?'file':'image',m=await api(room?'messenger_room_send_'+kind:'messenger_send_'+kind,room?{room,token:s.token}:{account_id:peer,token:s.token});
-   ms.shots=ms.shots.filter(x=>x.token!==s.token);if(ep!==ms.epoch)break;merge(m);drawShots();draw();}}
+   ms.shots=ms.shots.filter(x=>x.token!==s.token);if(ep!==ms.epoch)break;ms.follow=true;merge(m);drawShots();draw();}}
  catch(e){if(ep===ms.epoch)status(e.message,true);}
  finally{ms.busy=false;syncCompose();drawShots();}
 }
@@ -464,7 +483,7 @@ function fileCard(m){
  t.append(n,el('small','muted',ok?size(m.file.size)+' · '+VaderI18n.word('저장'):VaderI18n.word(FILE[m.file.state]||FILE.broken)));b.append(t);if(ok)b.insertAdjacentHTML('beforeend',icon('down'));return b;
 }
 function bubble(m,room=false){
- const d=el('div','msg '+(m.outgoing?'me':'ai')+(m.state==='failed'?' failed':'')+(m.state==='unreadable'?' unreadable':''));
+ const d=el('div','msg '+(m.outgoing?'me':'ai')+(m.state==='failed'?' failed':'')+(m.state==='unreadable'?' unreadable':''));d.dataset.id=m.id;
  if(room&&!m.outgoing){const who=el('span','msg-from','@'+(m.handle||'알 수 없음'));d.append(who);}
  if(m.image||m.file){d.classList.add(m.file?'msg-doc':'msg-image');const body=el('div','msg-body');body.append(el('span','sr-only',m.outgoing?'나: ':'상대: '),m.file?fileCard(m):photo(m));d.append(body);
   const note=STATES[m.state]||(room?roomMeta(m):!m.outgoing&&!m.trusted?'안전 번호 확인 전에 받음':'');
@@ -474,9 +493,29 @@ function bubble(m,room=false){
  const note=STATES[m.state]&&m.text!=null?STATES[m.state]:room?roomMeta(m):!m.outgoing&&m.state==='received'&&!m.trusted?'안전 번호 확인 전에 받음':'';
  d.append(el('small','msg-meta',(note?VaderI18n.word(note)+' · ':'')+new Date(m.at*1000).toLocaleTimeString(VaderI18n.lang==='en'?'en-US':'ko-KR',{hour:'2-digit',minute:'2-digit'})));
  if(room&&m.outgoing&&m.state==='failed'&&m.text!=null)d.append(btn('다시 보내기','roomResend','text-button msg-resend',{id:m.id}));
- // [할 일로] (2026-11-27, codex2 llm-node-hub §5 B) — 할 일 입력칸을 **빈 칸으로** 연다. 본문을 옮겨 적지 않는다(사람이 자기 말로)
- if(m.text!=null&&!m.text.startsWith(SHARE))d.append(btn('할 일로','toTodo','text-button msg-to-todo'));
+ // [할 일로] (마스터 2026-12-04, codex1 messenger-phone-next §1) — 대화 안에서 첫 줄을 제목 초안으로 보이고, 고쳐서 [등록].
+ // 원문 메모는 고를 때만. 확인 안 된 상대가 보낸 글은 옮기지 않는다
+ if(m.text!=null&&!m.text.startsWith(SHARE)&&(m.outgoing||m.trusted)){
+  if(ms.todoAt===m.id)d.append(todoForm(m));
+  else if(ms.todoDone?.msg===m.id){const s=el('small','msg-todo-done',VaderI18n.word('할 일에 넣었어요'));s.append(' ',btn('보기','todoView','text-button',{card:ms.todoDone.card}));d.append(s);}
+  else d.append(btn('할 일로','toTodo','text-button msg-to-todo',{id:m.id}));
+ }
  return d;
+}
+function todoForm(m){
+ const f=el('form','msg-todo-form'),t=el('input');t.id='msgTodoTitle';t.maxLength=200;t.value=ms.todoTitle;t.required=true;t.setAttribute('aria-label',VaderI18n.word('할 일 제목'));t.dataset.raw='';
+ t.oninput=()=>{ms.todoTitle=t.value;};
+ const keep=el('label','msg-todo-keep'),c=el('input');c.type='checkbox';c.checked=ms.todoKeep;c.onchange=()=>{ms.todoKeep=c.checked;};keep.append(c,' ',VaderI18n.word('원문도 메모로 남기기'));
+ const ok=el('button','button primary',VaderI18n.word('등록'));ok.type='submit';ok.disabled=!!ms.todoBusy;
+ const row=el('div','msg-todo-row');row.append(keep,btn('취소','todoCancel','text-button'),ok);
+ f.append(t,row);
+ f.onsubmit=async e=>{e.preventDefault();if(ms.todoBusy)return;const ep=ms.epoch,id=m.id;ms.todoBusy=true;ok.disabled=true;
+  try{const card=await call('todo_add',{title:ms.todoTitle,note:ms.todoKeep?m.text:''});if(ep!==ms.epoch)return;ms.todoAt=null;ms.todoDone={msg:id,card:card.id};draw();$('[data-m="todoView"]',stream)?.focus({preventScroll:true});}
+  catch(e){}finally{ms.todoBusy=false;if($('.msg-todo-form button[type=submit]',stream))$('.msg-todo-form button[type=submit]',stream).disabled=false;}};
+ f.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();todoClose();}});
+ return f;
+}
+function todoClose(){const id=ms.todoAt;ms.todoAt=null;draw();$('[data-m="toTodo"][data-id="'+id+'"]',stream)?.focus({preventScroll:true});
 }
 function syncCompose(){
  if(ms.room){const r=roomOf(ms.room),ok=r?.state==='joined'&&!ms.busy;input.disabled=!ok;send.disabled=!ok;photoBtn.disabled=!ok;input.placeholder=ok?'메시지':'';return;}
@@ -546,7 +585,12 @@ async function act(b){
  if(m==='safety'){const peer=ms.peer,ep=ms.epoch;try{const s=await api('messenger_safety',{account_id:peer});if(ep===ms.epoch){ms.safety={peer,number:s.number,open:true};draw();}}catch(e){status(e.message,true);}return;}
  if(m==='safetyClose'){ms.safety=null;return draw();}
  // 메신저를 닫고 할 일 화면이 준비되면 입력칸에 포커스만 — 본문은 옮기지 않고, 이미 적어 둔 초안도 지우지 않는다 (codex1 next4 ④)
- if(m==='toTodo'){open(false,false);location.hash='todo';const ready=n=>{const t=document.getElementById('todoTitle');if(t){t.focus();return;}if(n<50)setTimeout(()=>ready(n+1),100);};ready(0);return;}
+ if(m==='toTodo'){const msg=ms.history.find(x=>x.id===b.dataset.id);if(!msg)return;
+  ms.todoAt=msg.id;ms.todoDone=null;ms.todoKeep=false;ms.todoTitle=(msg.text.split('\n').map(s=>s.trim()).find(Boolean)||'').slice(0,200);
+  draw();const t=$('#msgTodoTitle',stream);if(t){t.focus();t.select();}return;}
+ if(m==='todoCancel')return todoClose();
+ if(m==='jumpEnd'){ms.follow=true;jump.hidden=true;toEnd();return;}
+ if(m==='todoView'){open(false,false);window.VaderUI?.openTodo(b.dataset.card);return;}
  if(m==='assistRetry'){ms.assist=null;return draw();}
  if(m==='assistRecv'||m==='assistRecvOff'){const on=m==='assistRecv'&&b.getAttribute('aria-checked')!=='true',ep=ms.epoch,seq=ms.assistSeq;
   // 누른 대화·순번을 붙잡는다 — 그 사이 다른 대화로 옮겼으면 이 응답은 지금 스위치에 넣지 않는다 (codex1 next4 회신 4 #3)
@@ -585,7 +629,7 @@ async function say(){
  ms.busy=true;syncCompose();
  try{const m=room?await api('messenger_room_send',{room,text}):await api('messenger_send',{account_id:peer,text});
   drafts[key]='';
-  if(ep===ms.epoch){if(input.value.trim()===text)input.value='';merge(m);draw();input.focus();}
+  if(ep===ms.epoch){if(input.value.trim()===text)input.value='';ms.follow=true;merge(m);draw();input.focus();}
  }catch(e){if(ep===ms.epoch)status(e.message,true);}
  finally{ms.busy=false;syncCompose();}
 }
@@ -605,6 +649,7 @@ function tick(){
    }
    if(ms.state==='ready'){
     const r=await api('messenger_sync');ticks++;
+    if(r.new?.length)alertNew(r.new);
     if(r.received||ticks%6===0)await loadFriends();
     if((ms.peer||ms.room)&&!box.hidden&&(r.received||r.images||ticks%6===0||ms.history.some(m=>m.state==='queued')))await refreshTalk(ms.epoch);
    }
@@ -626,12 +671,41 @@ box.addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(!b||b.d
 form.onsubmit=e=>{e.preventDefault();say();};
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();say();}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!box.hidden&&ms.tool&&!ms.peer&&!ms.room){e.preventDefault();e.stopImmediatePropagation();const k=ms.tool;ms.tool=null;ms.q='';ms.found=null;draw();$('.msg-tool[data-tool="'+k+'"]',stream)?.focus();}},true);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick();if((ms.peer||ms.room)&&!box.hidden)refreshTalk(ms.epoch);}});
+// 안 보이는(최소화) 동안은 코어가 받아 알린다 — 화면은 받기를 멈추고 알린다. 다시 보이면 받아 둔 것을 목록·대화에
+document.addEventListener('visibilitychange',()=>{api('page_hidden',{hidden:document.hidden}).catch(()=>{});if(!document.hidden)wake();});
 const start=()=>tick();
 VaderI18n.ready.then(start);
 // 트레이에서 다시 열면: 숨은 동안 코어가 받아 둔 메시지를 친구 목록·대화에 바로 보인다
 const wake=async()=>{await tick();if(ms.state==='ready')await loadFriends().catch(()=>{});if((ms.peer||ms.room)&&!box.hidden)refreshTalk(ms.epoch);};
-window.VaderMessenger={show,showRoom,wake,
+// 새 글 알림 (카톡처럼, 마스터 2026-12-04) — 그 대화를 보고 있으면 조용히, 앱이 앞이면 앱 안에, 다른 앱이 앞이면 Windows 알림.
+// 받은 글은 한 번의 sync 에서만 새 글이라 화면·트레이가 겹쳐 알리지 않는다
+const pop=document.createElement('button');pop.type='button';pop.className='msg-pop';pop.hidden=true;document.body.append(pop);
+let popTimer=0;
+pop.onclick=()=>{pop.hidden=true;openConv(pop.dataset.conv,pop.dataset.owner);};
+function alertNew(list){
+ const here=ms.room?'room:'+ms.room:ms.peer?'dm:'+ms.peer:null,front=document.hasFocus()&&!document.hidden;
+ const rest=list.filter(a=>!(front&&!box.hidden&&a.conv===here));if(!rest.length)return;
+ if(!front){api('messenger_alert',{items:rest}).catch(()=>{});return;}
+ const a=rest[rest.length-1],more=rest.filter(x=>x.conv===a.conv).length-1;
+ pop.textContent='';pop.dataset.conv=a.conv;pop.dataset.owner=a.owner||'';
+ const h=el('strong','',a.room||a.who),t=el('span','',(a.room?a.who+': ':'')+a.text+(more?' (+'+more+')':''));h.dataset.raw='';t.dataset.raw='';pop.append(h,t);
+ pop.setAttribute('aria-label',VaderI18n.word('새 메시지')+' · '+(a.room||a.who));pop.hidden=false;
+ clearTimeout(popTimer);popTimer=setTimeout(()=>{pop.hidden=true;},6000);
+}
+// 알림을 누르면 — 지금 계정의 친구·방일 때만 연다 (계정을 바꿨으면 열지 않는다)
+async function openConv(conv,owner){
+ let ok=typeof conv==='string'&&typeof owner==='string',rooms=null;
+ if(ok){await tick();ok=ms.state==='ready';}                                           // 재연결 결과를 기다린다 (codex1 회신 3 #2)
+ if(ok)ok=await api('messenger_me').then(me=>me===owner,()=>false);                     // 띄운 계정이 지금 계정
+ if(ok)ok=await loadFriends().then(()=>true,()=>false);                                 // 못 받았으면 옛 목록으로 열지 않는다
+ if(ok&&conv.startsWith('room:')){rooms=await api('messenger_rooms').then(r=>r||[],()=>null);if(rooms){ms.rooms=rooms;publish();}}   // 방은 이번에 받은 목록으로만 (회신 3 #1)
+ const room=rooms&&rooms.find(r=>r.id===conv.slice(5))?.state==='joined'?conv.slice(5):null,
+  peer=ok&&conv.startsWith('dm:')&&['accepted','ended'].includes(friend(conv.slice(3))?.state)?conv.slice(3):null;   // 목록과 같은 판정 — 차단·끊은 상대는 열지 않는다 (회신 4)
+ if(room)return showRoom(room);
+ if(peer)return show(peer);
+ leave();ms.peer=null;ms.room=null;input.value='';open(true);   // 다른 계정의 알림·나간 방·연결 실패 — 고른 대화 없이 목록
+}
+window.VaderMessenger={show,showRoom,wake,openConv,alertNew,
  receiveDrop:paths=>{const at=ms.dropAt;ms.dropAt=0;if(!at||Date.now()-at>10000)return false;addPhotos(paths);return true;},close:()=>{if(!box.hidden)open(false,false);},
  aiChanged:()=>{ms.assist=null;ms.assistSeq=(ms.assistSeq||0)+1;if(!box.hidden&&(ms.peer||ms.room))draw();}};   // 기본 AI 가 바뀌었다 — 스위치의 '보낼 곳' 을 다시 읽는다 (codex1 회신 2 #4)
 })();

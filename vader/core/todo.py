@@ -133,17 +133,24 @@ def _when(text: str, what: str) -> datetime:
     return at.replace(microsecond=0)
 
 
-def add(title: str, due: str = "", remind_at: str = "") -> dict:
-    title = (title or "").strip()
+def add(title: str, due: str = "", remind_at: str = "", note: str = "") -> dict:
+    """note: 카드 포스트잇에 함께 적을 글 (메신저 [할 일로] 의 원문). 카드와 한 트랜잭션 — 반만 남지 않게."""
+    title, note = (title or "").strip(), str(note or "")
     if not title or len(title) > TITLE_MAX:
         raise TodoError(f"할 일은 1~{TITLE_MAX}자로 적어 주세요.")
+    if len(note) > BODY_MAX:
+        raise TodoError(f"내용은 {BODY_MAX}자까지 적을 수 있어요.")
     now = _now()
     day = date.fromisoformat(due) if due else now.date()
     remind = _when(remind_at, "알릴").isoformat() if remind_at else None
     con = _db()
     cid = uuid.uuid4().hex
-    con.execute("INSERT INTO cards(id,title,due,remind_at,created_at) VALUES (?,?,?,?,?)",
-                (cid, _seal(title), day.isoformat(), remind, now.isoformat()))
+    with con:   # 자동 커밋 연결이라 BEGIN 으로 한 묶음 — 메모 쓰기가 실패하면 카드도 남지 않는다 (codex1 회신 2 #1)
+        con.execute("BEGIN")
+        con.execute("INSERT INTO cards(id,title,due,remind_at,created_at) VALUES (?,?,?,?,?)",
+                    (cid, _seal(title), day.isoformat(), remind, now.isoformat()))
+        if note.strip():
+            con.execute("INSERT INTO bodies(node, card, body) VALUES (?,?,?)", (cid, cid, _seal(note)))
     return _card(con.execute("SELECT * FROM cards WHERE id=?", (cid,)).fetchone(), now)
 
 

@@ -223,6 +223,7 @@ window.VADER_EN = {
 "대화 지우기": "Clear chat",
 "대화 키워드": "Chat keywords",
 "대화를 지웠어요": "Chat cleared",
+"PC 대화는 지웠지만 폰에 보낸 답은 아직 못 지웠어요. 한 번 더 지워 주세요.": "The chat on this PC is cleared, but replies sent to your phone are not yet. Clear once more.",
 "대화에 쓸 AI 가 연결되지 않았어요.": "No AI is connected for chat.",
 "더 새 버전 설치됨": "Newer version installed",
 "데스크톱 실행기를 확인해주세요.": "Please check the desktop launcher.",
@@ -1527,5 +1528,15 @@ window.VADER_EN = {
 "AI 없음": "No AI",
 "확인 중…": "Checking…",
 "보낼 AI 가 바뀌었어요. 버튼의 이름을 확인하고 다시 눌러 주세요.": "The receiving AI changed. Check the name on the button and press it again.",
-"{0}를 맡은 AI 가 없습니다. 'AI 연결' 에서 고르세요.": "No AI is assigned to {0}. Choose one in 'AI connection'."
+"{0}를 맡은 AI 가 없습니다. 'AI 연결' 에서 고르세요.": "No AI is assigned to {0}. Choose one in 'AI connection'.",
+"할 일에 넣었어요": "Added to to-do",
+"보기": "View",
+"원문도 메모로 남기기": "Keep the original message as a note",
+"등록": "Add",
+"새 메시지 ↓": "New messages ↓",
+"비서 대화 허용": "Allow assistant chat",
+"비서 대화를 허용하면 그 폰에서 이 PC 의 비서에게 물을 수 있고, 이 PC 의 최근 비서 대화(다른 허용 폰에서 물은 것 포함)가 그 폰에도 보여요. 질문과 대화 문맥은 이 PC 에서 고른 AI 로 가요. 질문은 10분이 지나면 실행하지 않고, 한 시간에 30개까지 답해요.": "With assistant chat allowed, that phone can ask this PC's assistant and also sees this PC's recent assistant conversation (including questions from other allowed phones). Questions and context go to the AI chosen on this PC. Questions older than 10 minutes are not run, and up to 30 are answered per hour.",
+"이 폰에서 비서에게 물을 수 있어요. 15초 안에 폰에 보여요.": "This phone can now ask the assistant. It shows on the phone within 15 seconds.",
+"이 폰의 비서 대화를 껐어요. 기다리던 질문도 실행하지 않아요.": "Assistant chat is off for this phone. Waiting questions will not run.",
+"연결한 폰이 아니에요.": "This phone is not paired."
 };

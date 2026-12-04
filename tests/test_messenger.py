@@ -355,7 +355,11 @@ def test_two_pcs_talk_only_after_checking_safety_numbers(world):
     assert messenger.send(dara, "안녕하세요 가나메디칼입니다")["state"] == "sent"
     assert "가나메디칼" not in json.dumps(server.inbox, ensure_ascii=False)      # 서버엔 암호문뿐
     be("dara")
-    assert messenger.sync() == {"received": 1}
+    got = messenger.sync()                      # 알림 재료 — 대화·보낸 사람·한 줄 미리보기 (마스터 2026-12-04)
+    assert got["received"] == 1 and got["new"] == [{"conv": "dm:" + people["gana"]["account"], "who": got["new"][0]["who"],
+                                                    "room": "", "text": "안녕하세요 가나메디칼입니다",
+                                                    "owner": people["dara"]["account"]}]   # 누를 때 같은 계정인지
+    assert got["new"][0]["who"].startswith("@") and got["new"][0]["who"] != "@알 수 없음"
     got = messenger.history(people["gana"]["account"])
     assert [m["text"] for m in got] == ["안녕하세요 가나메디칼입니다"] and got[0]["trusted"]
     messenger.send(people["gana"]["account"], "네 다라상사입니다")
@@ -420,7 +424,7 @@ def test_a_garbled_message_does_not_block_the_ones_after_it(talking):
     be("gana")
     messenger.send(people["dara"]["account"], "뒤에 온 정상 메시지")
     be("dara")
-    assert messenger.sync() == {"received": 1}
+    assert messenger.sync()["received"] == 1
     assert server.inbox == []
     got = messenger.history(people["gana"]["account"])
     assert sorted(m["state"] for m in got) == ["received", "unreadable", "unreadable"]
@@ -455,7 +459,7 @@ def test_messages_sent_before_a_pc_change_still_arrive(talking):
     messenger.connect()
     be("gana")
     messenger.friends()                         # 이제 서버 목록에는 새 기기만 있다
-    assert messenger.sync() == {"received": 1}
+    assert messenger.sync()["received"] == 1
     got = messenger.history(people["dara"]["account"])
     assert got[0]["text"] == "바꾸기 전에 보냄" and got[0]["trusted"]
 
@@ -628,7 +632,7 @@ def test_a_non_text_first_message_keeps_the_session_for_the_next_one(talking):
                              "sender_device": row["device"], "recipient_device": gana_dev, "kind": kind,
                              "body": base64.b64encode(body).decode(), "generation": 1})
     be("gana")
-    assert messenger.sync() == {"received": 1}
+    assert messenger.sync()["received"] == 1
     got = messenger.history(people["dara"]["account"])
     assert [(m["state"], m["text"]) for m in got] == [("unreadable", None), ("received", "정상 메시지")]
 

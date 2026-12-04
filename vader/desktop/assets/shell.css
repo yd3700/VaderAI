@@ -424,3 +424,11 @@ body.msg-open .messenger>*{width:100%;max-width:860px;margin-inline:auto}
 .arch-actions{gap:12px;margin-top:20px}
 .arch-stats{margin-top:28px}.arch-stat{padding-block:20px}
 .arch-chart{margin-top:28px}
+/* 폰별 [비서 대화 허용] (2026-12-04 폰 연동 1단계) — 메신저 비서 스위치와 같은 모양 */
+.phone-list li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.phone-chat{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:8px 12px;background:none;border:1px solid var(--line);border-radius:8px;color:var(--text);font-size:13px;text-align:left}
+.phone-chat:hover{border-color:#687386}
+.phone-chat .toggle{flex:none;pointer-events:none}
+.phone-chat[aria-checked=true]{border-color:#a13743}
+.phone-chat[aria-checked=true] .toggle{background:#d32639}
+.phone-chat[aria-checked=true] .toggle span{transform:translateX(18px)}

@@ -189,7 +189,9 @@ def test_non_friends_talk_in_a_room_and_unchecked_senders_are_marked(three):
     assert sorted(json.loads(server.ledger[next(iter(server.ledger))]["recipients"].__repr__().replace("'", '"'))) == \
         sorted([people["gana"]["account"], people["mara"]["account"]])
     be("mara")
-    messenger.sync()
+    alert = messenger.sync()["new"]                                     # 방 알림 — 방 이름·보낸 사람·미리보기 (방은 초대로 믿는다)
+    assert alert == [{"conv": "room:" + room, "who": "@darasangsa", "room": "@darasangsa, @ganamed", "text": "마라님 안녕하세요",
+                      "owner": people["mara"]["account"]}]
     [got] = messenger_rooms.history(room)
     assert got["text"] == "마라님 안녕하세요" and got["handle"] == "darasangsa" and not got["trusted"]   # 확인 안 된 멤버
     assert messenger.history(people["dara"]["account"]) == []          # 1:1 기록에 섞이지 않는다

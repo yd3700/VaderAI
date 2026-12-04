@@ -915,7 +915,7 @@ def sync() -> dict:
             return {"received": 0}
         _flush(con, row["device"])
         messenger_rooms.flush(con, row["device"])
-        got, refreshed, used_keys = 0, False, False
+        got, refreshed, used_keys, fresh_ids = 0, False, False, []
         while True:
             messages = _api("GET", "inbox")["messages"]
             if not messages:
@@ -931,6 +931,8 @@ def sync() -> dict:
                 used_keys |= m["kind"] == 0
                 fresh = _receive(con, me, known, m)
                 got += fresh
+                if fresh:
+                    fresh_ids.append(m["id"])
                 done.append(m["id"])
             _api("POST", "ack", {"ids": done})        # 저장한 뒤에만. 잠겼으면 여기서 멈추고 다음에 다시 받는다
             _apply_shares(con)
@@ -940,7 +942,49 @@ def sync() -> dict:
             _top_up(con, me, row["device"], int(_api("GET", "me")["one_time_keys"]))
         images = _fetch_images(con)    # 받은 사진 — 연결 문제면 다음에 이어서
         waiting = _apply_shares(con)   # 지난번에 적용 못 한 것도 — 받은 글이 없어도 다시 시도
-        return {"received": got, **({"images": images} if images else {}), **({"shares_waiting": waiting} if waiting else {})}
+        alerts = _alerts(con, fresh_ids)
+        return {"received": got, **({"new": alerts} if alerts else {}), **({"images": images} if images else {}),
+                **({"shares_waiting": waiting} if waiting else {})}
+
+
+PREVIEW_MAX = 80
+
+
+def _alerts(con, ids: list[str]) -> list[dict]:
+    """이번에 새로 받은 글의 알림 재료 — 대화(conv)·보낸 사람·방 이름·한 줄 미리보기 (마스터 2026-12-04: 카톡처럼).
+    받은 글은 한 번의 sync 에서만 새 글이라, 누가 받든(화면·트레이) 한 번만 알린다. 할 일 공유 표시 글은 뺀다.
+    안전 번호를 확인하지 않은 1:1 상대의 글은 내용을 싣지 않는다."""
+    from vader.core.todo import SHARE_MARK
+    out, me = [], (_who()[0] if ids else "")
+    for mid in ids:
+        r = con.execute("SELECT m.peer, m.text, m.trusted, m.room, p.handle FROM messages m "
+                        "LEFT JOIN peers p ON p.account=m.peer WHERE m.id=? AND m.outgoing=0", (mid,)).fetchone()
+        if not r or r["text"] is None:
+            continue
+        text, room = _unseal(r["text"]), r["room"]
+        if text.startswith(SHARE_MARK):
+            continue
+        handle, name = r["handle"], ""
+        if room:
+            x = con.execute("SELECT handle FROM room_members WHERE room=? AND account=?", (room, r["peer"])).fetchone()
+            handle = handle or (x and x["handle"])
+            row = con.execute("SELECT name FROM rooms WHERE id=?", (room,)).fetchone()
+            if row and row["name"]:
+                name = _unseal(row["name"])
+            else:
+                name = messenger_rooms._default_name(con, room, me)
+        if not (r["trusted"] or room):      # 확인 전 1:1 은 종류도 싣지 않는다 (codex1 회신 2)
+            preview = "안전 번호 확인 전에 받은 메시지"
+        elif messenger_image.parse(text):
+            preview = "사진"
+        elif messenger_image.parse_file(text):
+            preview = "파일"
+        else:
+            preview = " ".join(text.split())
+            preview = preview[:PREVIEW_MAX - 1] + "…" if len(preview) > PREVIEW_MAX else preview
+        out.append({"conv": f"room:{room}" if room else f"dm:{r['peer']}", "who": "@" + (handle or "알 수 없음"),
+                    "room": name, "text": preview, "owner": me})   # 누를 때 같은 계정인지 본다
+    return out
 
 
 def _room_recipients(con, mid: str) -> list | None:

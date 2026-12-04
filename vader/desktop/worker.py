@@ -180,6 +180,10 @@ class Tray:
         """알림 API 가 받았으면 True — 아니면 할 일 다시 알림을 '알렸음' 으로 치지 않는다 (codex1 Rust r2 P2-4)."""
         return self._shell.ask(ui='notify', title=title, text=text) is True
 
+    def notify_open(self, text, title, conv):
+        """누르면 그 대화를 여는 알림 (메신저). 껍데기가 누르기를 {"ev": "show", "open": conv} 로 돌려준다."""
+        return self._shell.ask(ui='notify', title=title, text=text, open=conv) is True
+
 
 def _frame(raw):
     """한 줄을 검사한다. 모양이 틀리면 None — 버린다."""
@@ -240,7 +244,7 @@ def serve(api, shell, lines, window, tray, life=None):
                 elif msg['ev'] == 'hello':
                     tray.available = msg.get('tray') is True
                 elif msg['ev'] == 'show':
-                    host._show(api, window)
+                    host._show(api, window, msg.get('open'))
                 else:
                     if msg['ev'] == 'quit':
                         api._quitting = True

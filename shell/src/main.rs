@@ -404,7 +404,8 @@ fn handle(app: &AppHandle, worker: &Arc<Worker>, msg: Value) {
         }
         ("notify", _) => {
             // 알림 API 가 받았는지 돌려준다 — 실패면 일꾼이 '알렸음' 으로 치지 않는다 (codex1 Rust r2 P2-4)
-            let shown = notify(&text("title"), &text("text"));
+            // open: 누르면 열 대화 (메신저). 앱이 살아 있는 동안만 — 누르기를 일꾼에 show 로 돌려준다
+            let shown = notify(&text("title"), &text("text"), Some(text("open")).filter(|o| !o.is_empty()).map(|o| (worker.clone(), o)));
             worker.send(json!({ "re": msg["ask"], "result": shown }));
         }
         ("badge_open", _) => {
@@ -572,8 +573,15 @@ fn save(app: &AppHandle, worker: Arc<Worker>, main: Option<WebviewWindow>, msg: 
     });
 }
 
-fn notify(title: &str, text: &str) -> bool {
-    tauri_winrt_notification::Toast::new(AUMID).title(title).text1(text).show().is_ok()
+fn notify(title: &str, text: &str, open: Option<(Arc<Worker>, String)>) -> bool {
+    let mut toast = tauri_winrt_notification::Toast::new(AUMID).title(title).text1(text);
+    if let Some((worker, conv)) = open {
+        toast = toast.on_activated(move |_| {
+            worker.send(json!({ "ev": "show", "open": conv }));
+            Ok(())
+        });
+    }
+    toast.show().is_ok()
 }
 
 /// 알림이 'VaderAI' 이름·아이콘으로 뜨게 이 사용자의 앱 ID 를 적는다 (바로가기 없는 앱의 토스트).

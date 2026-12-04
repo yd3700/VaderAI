@@ -597,27 +597,69 @@ def test_a_new_rune_console_recording_waits_in_the_workshop(setup, tmp_path, mon
     assert workshop.projects() == []                               # 제작소 목록에 룬으로 안 잡힌다
 
 
-def test_tray_watch_notifies_only_while_hidden_and_never_shows_the_message():
-    """트레이에 숨은 동안만 코어가 메신저를 받아 알린다. 알림에는 개수만 — 보낸 사람·내용은 넣지 않는다."""
+def test_tray_watch_notifies_while_hidden_with_sender_and_preview_per_conversation():
+    """트레이에 숨었거나 화면이 안 보이는 동안 코어가 메신저를 받아, 대화마다 보낸 사람·미리보기로 알린다 (마스터 2026-12-04).
+    누르면 그 대화 — 알림에 대화 참조(conv)를 함께 넘긴다. 할 일 다시 알림은 제목 없이 개수만."""
     from types import SimpleNamespace
     from vader.desktop import host
     seen = []
-    todo_due = iter([['c1'], [], [], []])                          # 할 일 알림은 보이든 숨든 — 제목 없이 개수만, 띄운 뒤 ack
-    api = SimpleNamespace(_hidden=False, call=lambda m, a=None: seen.append(m) or (
-        {'ok': True, 'data': next(todo_due)} if m == 'todo_due' else {'ok': True, 'data': {'received': 2}}))
-    tray = SimpleNamespace(notes=[], notify=lambda text, title: tray.notes.append((text, title)))
-    ticks = iter([None, 'hide', None, 'stop'])
+    todo_due = iter([['c1'], [], [], [], []])
+    new = [{'conv': 'dm:a1', 'who': '@kim', 'room': '', 'text': '첫 글'},
+           {'conv': 'dm:a1', 'who': '@kim', 'room': '', 'text': '둘째 글'},
+           {'conv': 'room:r1', 'who': '@lee', 'room': '구매팀', 'text': '회의 10시'},
+           {'conv': 'dm:a2;alert(1)', 'who': '@x', 'room': '', 'text': '이상한 참조는 버린다'}]
+    api = SimpleNamespace(_hidden=False, _page_hidden=False, call=lambda m, a=None: seen.append(m) or (
+        {'ok': True, 'data': next(todo_due)} if m == 'todo_due' else {'ok': True, 'data': {'received': 4, 'new': new}}))
+    tray = SimpleNamespace(notes=[], opens=[], notify=lambda text, title: tray.notes.append((text, title)),
+                           notify_open=lambda text, title, conv: tray.opens.append((text, title, conv)))
+    ticks = iter([None, 'hide', 'show', 'min', 'stop'])
 
     def sleep(_):
         t = next(ticks)
-        if t == 'hide':
-            api._hidden = True
+        api._hidden = t == 'hide'
+        api._page_hidden = t == 'min'
         if t == 'stop':
             raise KeyboardInterrupt
     with pytest.raises(KeyboardInterrupt):
         host._watch_messenger(api, tray, sleep=sleep)
-    assert [m for m in seen if m not in ('todo_due', 'todo_flush')] == ['todo_ack', 'phone_sync', 'messenger_sync', 'messenger_sync']   # 폰은 30초마다
-    assert tray.notes == [('다시 알릴 할 일 1개가 있어요. VaderAI 의 할 일에서 확인하세요.', 'VaderAI 할 일')] + [('새 메시지 2개가 왔어요.', 'VaderAI 메신저')] * 2
+    assert seen.count('messenger_sync') == 2                     # 숨었을 때·최소화했을 때만 — 보이면 화면이 받는다
+    assert tray.notes == [('다시 알릴 할 일 1개가 있어요. VaderAI 의 할 일에서 확인하세요.', 'VaderAI 할 일')]
+    assert tray.opens == [('둘째 글 (+1)', '@kim', 'dm:a1'), ('@lee: 회의 10시', '구매팀', 'room:r1')] * 2   # owner 없으면 대화만
+
+
+def test_clicking_a_message_alert_hands_only_wellformed_refs_to_the_screen_without_network(monkeypatch):
+    """알림을 누르면 창은 바로 — 계정 확인(토큰 갱신이 있을 수 있다)은 화면이 호출 스레드에서 한다 (codex1 회신 3 #3).
+    여기서는 참조의 모양만 보고, 이상하면 대화 없이 목록 (회신 2 #2)."""
+    from types import SimpleNamespace
+    from vader.desktop import host
+    js = []
+    monkeypatch.setattr(host, '_me', lambda: 1 / 0)                 # 창 복원 길에서 계정을 묻지 않는다
+    window = SimpleNamespace(show=lambda: None, restore=lambda: None, evaluate_js=js.append)
+    api = SimpleNamespace(_hidden=True)
+    for ref in ('room:r1@u1', "dm:a');alert('x@u1", 'room:r1@u1;x', 'room:r1', None):
+        host._show(api, window, ref)
+    assert 'openConv("room:r1","u1")' in js[0] and not api._hidden
+    assert all('openConv(null,null)' in x for x in js[1:4]) and 'openConv' not in js[4]
+
+
+def test_a_window_shown_again_during_sync_lets_the_screen_decide():
+    """받는 사이 창이 다시 보이면 Windows 알림 대신 화면이 판정한다 — 그 대화를 보고 있으면 조용히 (codex1 회신 2 #4)."""
+    from types import SimpleNamespace
+    from vader.desktop import host
+    new = [{'conv': 'dm:a1', 'who': '@kim', 'room': '', 'text': '안녕', 'owner': 'u1'}]
+    js = []
+
+    def call(m, a=None):
+        if m == 'messenger_sync':
+            api._hidden = False                                   # 응답을 기다리는 사이 사용자가 돌아왔다
+            return {'ok': True, 'data': {'received': 1, 'new': new}}
+        return {'ok': True, 'data': []}
+    api = SimpleNamespace(_hidden=True, _page_hidden=False, call=call, _window=SimpleNamespace(evaluate_js=js.append))
+    tray = SimpleNamespace(opens=[], notify=lambda *a: None, notify_open=lambda *a: tray.opens.append(a))
+    ticks = iter([None])
+    with pytest.raises(StopIteration):
+        host._watch_messenger(api, tray, sleep=lambda s: next(ticks))
+    assert tray.opens == [] and 'alertNew(' in js[0] and '"dm:a1"' in js[0]
 
 
 def test_samples_are_picked_by_name_inside_the_rune_only(setup, tmp_path, monkeypatch):
@@ -740,3 +782,99 @@ def test_pywebview_reopens_itself_when_no_update_does(monkeypatch):
         monkeypatch.setattr(update, "apply_on_exit", applied if callable(applied) else (lambda applied=applied: applied))
         assert host.shutdown(api) is True
         assert launched == want                      # 업데이트 예약이 실패해도 지금 버전으로 다시 켠다
+
+
+def test_the_phone_watch_speeds_up_while_a_phone_question_waits_and_rests_after_a_failure():
+    """폰 질문을 기다리는 동안만 3초, 평소 15초. 질문 실행은 따로. 실패하면 5분 쉰다 (2026-12-04 폰 연동 1단계)."""
+    import threading
+    from types import SimpleNamespace
+    from vader.desktop import host
+    replies = iter([{'ok': True, 'data': {'pending': True}}, {'ok': True, 'data': {'pending': False}},
+                    {'ok': False}, {'ok': True, 'data': {'pending': False}}])
+    calls, naps, ran = [], [], threading.Event()
+
+    def call(method, args=None):
+        calls.append(method)
+        if method == 'phone_asks':
+            ran.set()
+            return {'ok': True, 'data': 1}
+        return next(replies)
+    clock = [0.0]
+
+    def sleep(s):
+        naps.append(s)
+        clock[0] += s
+        if len(naps) > 25:
+            raise KeyboardInterrupt
+    with pytest.raises((KeyboardInterrupt, StopIteration)):
+        host._watch_phone(SimpleNamespace(call=call), sleep=sleep, now=lambda: clock[0])
+    assert ran.wait(2)
+    assert naps[:3] == [15, 3, 3]                                    # 질문이 오면 빨리
+    assert calls.count('phone_sync') == 5 and calls[3:] == ['phone_sync'] * 3   # 실패 뒤엔 20번 건너뛰고 다시
+
+
+def test_a_phone_question_whose_call_comes_back_locked_is_never_asked_again(setup, monkeypatch):
+    """부르기 전 잠김은 기다림, 부른 뒤 잠김(세대가 바뀌어 답이 잠김으로 바뀜)은 unknown — 공급자 호출은 한 번 (codex1 회신 2 #1)."""
+    from vader.core import phone
+    make, _ = setup
+    api = DesktopAPI(make(lambda ctx, inputs: RuneResult(ok=True)))
+    sent, outcomes = [], []
+
+    def run_asks(ask):
+        for _ in range(2):
+            try:
+                outcomes.append(ask('폰 질문'))
+            except phone.AskLater:
+                outcomes.append('later')
+            except phone.AskUnknown:
+                outcomes.append('unknown')
+        return 0
+    monkeypatch.setattr(phone, 'run_asks', run_asks)
+
+    def call(method, args=None):
+        sent.append(method)
+        return {'ok': False, 'error': '잠겨 있어요.', 'locked': True}   # 공급자에 보낸 뒤 잠겼다
+    monkeypatch.setattr(api, 'call', call)
+    api._phone_asks()
+    assert outcomes == ['unknown', 'unknown'] and sent == ['chat_say', 'chat_say']   # 실행기가 다시 부르지 않게 unknown
+    api._open = False
+    outcomes.clear()
+    sent.clear()
+    api._phone_asks()
+    assert outcomes == ['later', 'later'] and sent == []                 # 부르기 전 잠김은 부르지 않고 기다린다
+
+
+def test_forgetting_the_chat_also_strips_the_phone_box_and_republishes(setup, monkeypatch):
+    """[대화 지우기] 는 턴 잠금 안에서 폰 원장의 답 본문까지 지우고 바로 다시 올린다 (codex1 phone-pet-chat 회신 3 #1)."""
+    from vader.core import phone
+    from vader.desktop import host
+    make, _ = setup
+    api = DesktopAPI(make(lambda ctx, inputs: RuneResult(ok=True)))
+    order = []
+    monkeypatch.setattr(host.conversation, 'forget', lambda: order.append('chat'))
+    monkeypatch.setattr(phone, 'forget', lambda: order.append('phone'))
+    monkeypatch.setattr(api, '_phone_sync', lambda: order.append('sync'))
+    assert api._chat_forget() is True and order == ['chat', 'phone', 'sync']
+
+
+def test_a_phone_forget_that_fails_is_reported_and_pressing_again_retries_it_even_after_a_restart(setup, monkeypatch):
+    """폰 원장 지우기 실패 → '지웠어요' 라고 하지 않고 알린다. 재시작해 표식을 잊어도 다시 누르면 폰 쪽을 다시 지운다 (codex1 회신 5)."""
+    from vader.core import phone
+    from vader.desktop import host
+    make, _ = setup
+    api = DesktopAPI(make(lambda ctx, inputs: RuneResult(ok=True)))
+    tries, synced = [], []
+    monkeypatch.setattr(host.conversation, 'forget', lambda: None)
+    monkeypatch.setattr(api, '_phone_sync', lambda: synced.append(1))
+
+    def flaky():
+        tries.append(1)
+        if len(tries) == 1:
+            raise RuntimeError('database is locked')
+    monkeypatch.setattr(phone, 'forget', flaky)
+    assert api._chat_forget() == {'phone_left': True} and synced == []   # 실패 — 올리지 않고 알린다
+    monkeypatch.setattr(phone, '_forget_due', False)                      # 재시작으로 메모리 표식을 잊었다
+    assert api._chat_forget() is True and len(tries) == 2 and synced == [1]
+    from pathlib import Path
+    chat = (Path(host.__file__).parent / 'assets' / 'chat.js').read_text(encoding='utf-8')
+    assert 'r.phone_left' in chat and '폰에 보낸 답은 아직 못 지웠어요' in chat

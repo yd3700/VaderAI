@@ -40,6 +40,8 @@ class DesktopAPI:
         self._badge_lock = Lock()   # 번호 확인과 비우기를 한 걸음으로 (codex1 Rust r4 P2-2). 창을 띄우는 동안엔 안 잡는다
         self._quitting = False   # 트레이 '종료'·로그아웃만 진짜로 닫는다 — 창의 X 는 트레이로 숨긴다
         self._hidden = False     # 트레이에 숨어 있는 동안은 코어가 메신저를 받아 알림을 띄운다
+        self._page_hidden = False   # 최소화 등으로 화면이 안 보이면 화면은 받기를 멈춘다 — 그동안도 코어가 받아 알린다
+        self._tray = None
         self._chat_turn = Lock()   # 대화는 한 번에 한 턴 — 겹친 요청은 줄 세우지 않고 돌려보낸다 (codex1)
         self._chat_off = None      # 대화를 못 쓰는 이유 (준비 실패·창 닫는 중). 있으면 세 동작 모두 거절
         self._chat_gate = Lock()   # 짧은 잠금 — '꺼짐' 설정과 턴 접수를 한 줄로 세운다 (codex1). 모델 호출 동안은 안 잡는다
@@ -140,6 +142,9 @@ class DesktopAPI:
                 'market_share_save': self._controller.market_share_save,
                 'account_logout': self._logout,
                 'update_restart': self._update_restart,
+                'page_hidden': self._page_hide,
+                'messenger_alert': lambda items: _alert(self._tray, items),
+                'messenger_me': _me,          # 알림을 누를 때 — 띄운 계정이 지금 계정인가 (토큰 갱신이 있을 수 있어 호출 스레드에서)   # 창은 보이지만 다른 앱이 앞에 있을 때 — Windows 알림
                 'account_web': lambda: webbrowser.open(f'{account.site()}/{config.ui_lang()}/account/'),   # 로그인 방법 연결·계정 합치기는 웹 계정 화면에서
                 # 메신저 (3단계 3c). 잠긴 동안은 위의 문에서 막힌다 — 받아 오기(sync)도 화면이 열려 있을 때만.
                 'messenger_connect': messenger.connect,
@@ -228,7 +233,9 @@ class DesktopAPI:
                 'phone_list': phone.phones,        # 폰에서 할 일 보기 — 연결 코드로 증명한 폰만 승인
                 'phone_start': phone.start,        # 1회용 연결 코드 (화면에만)
                 'phone_revoke': phone.revoke,
-                'phone_sync': phone.sync,
+                'phone_sync': self._phone_sync,
+                'phone_chat': self._phone_chat,    # 폰별 [비서 대화 허용] (2026-12-04 폰 연동 1단계)
+                'phone_asks': self._phone_asks,
             }
             if method not in handlers:
                 raise ValueError('지원하지 않는 명령입니다.')
@@ -469,6 +476,42 @@ class DesktopAPI:
         Thread(target=self._window.destroy, daemon=True).start()
         return {'signed_in': False, 'closing': True}
 
+    def _phone_sync(self):
+        """폰 변경을 받고 묶음을 올린다. 허용한 폰의 묶음엔 비서 대화를 싣는다 — 답 쓰는 중이면(None) 마지막 것."""
+        def history():
+            try:     # 비차단 — 턴이 돌고 있으면 기다리지 않는다(None). 대화가 꺼졌어도 할 일 묶음은 간다
+                return self._chat(lambda: None, conversation.history)
+            except Exception:
+                return None
+        applied = phone.sync(history=history)
+        return {'applied': applied, 'pending': phone.pending()}
+
+    def _phone_chat(self, phone_id, on):
+        """허용을 바꾸면 바로 새 묶음을 올린다 — 끈 폰의 서버 묶음에 대화가 오래 남지 않게 (회신 2 #2)."""
+        out = phone.set_chat(phone_id, on)
+        try:
+            self._phone_sync()
+        except Exception:
+            pass                                  # 못 올리면 감시가 다음 바퀴에 — 바뀐 해시라 반드시 다시 올린다
+        return out
+
+    def _phone_asks(self):
+        """접수된 폰 질문을 데스크톱 대화와 같은 길로 — 문·한 턴 잠금·도구 없는 대화 (codex1 phone-pet-chat 회신 1 #6)."""
+        def ask(text):
+            if not self._open or self._closing:
+                raise phone.AskLater()            # 부르기 전에 잠겼다 — 질문은 그대로 기다린다
+            got = self.call('chat_say', {'text': text})
+            if got.get('locked') or got.get('closing'):
+                # 부른 뒤에 잠겼다(세대가 바뀌면 답도 잠김으로 바뀐다) — 공급자에 갔을 수 있으니 다시 보내지 않는다 (회신 2 #1)
+                raise phone.AskUnknown()
+            if not got.get('ok'):
+                raise ValueError(got.get('error') or '답하지 못했어요.')
+            return got['data']
+        return phone.run_asks(ask)
+
+    def _page_hide(self, hidden):
+        self._page_hidden = hidden is True
+
     def _update_restart(self):
         """[지금 다시 시작] — 로그아웃과 같은 길로 닫고, 받아 둔 새 버전을 적용한 뒤 다시 띄운다. 작업 중이면 닫지 않는다.
         pywebview 는 destroy 가 closing 을 다시 부른다 — _quitting 이 참이라 숨기지 않고 닫는다 (codex1 회신 1)."""
@@ -519,8 +562,19 @@ class DesktopAPI:
     def _chat_forget(self):
         def forget():
             conversation.forget()
+            try:      # 폰 묶음에서도 지운 턴의 답을 뺀다. 늦게 끝나는 폰 질문은 phone 의 지우기 세대가 막는다 (회신 3·4)
+                phone.forget()
+            except Exception:
+                # 켜 있는 동안은 phone 의 표식이 올리기를 막지만 재시작하면 잊는다 — 지웠다고 하지 않고 다시 누르게 (회신 5)
+                return {'phone_left': True}
             return True
-        return self._chat(_refuse('답이 온 뒤에 지워 주세요.'), forget)
+        out = self._chat(_refuse('답이 온 뒤에 지워 주세요.'), forget)
+        if out is True:
+            try:
+                self._phone_sync()            # 서버의 이전 묶음을 바로 바꾼다 — 못 하면 감시가 다음 바퀴에
+            except Exception:
+                pass
+        return out
 
     def _messenger_save(self, message_id):
         # 저장 창을 띄운 사이 잠그거나 로그아웃했으면 쓰지 않는다. 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 끼워
@@ -813,29 +867,64 @@ def _hide(api, window, tray):
         tray.notify('창을 닫아도 VaderAI 는 트레이에서 계속 실행돼요. 끄려면 트레이 아이콘의 [종료].', 'VaderAI')
 
 
-def _show(api, window):
+def _me():
+    try:
+        return messenger._who()[0]
+    except Exception:
+        return None
+
+
+def _show(api, window, ref=None):
+    """트레이 [열기]·알림 누르기. ref('대화@계정') 가 있으면 화면에 넘긴다 — 화면이 재연결을 기다린 뒤 지금 계정이 그 계정이고
+    그 대화에 지금 들어갈 수 있을 때만 열고, 아니면 메신저 목록 (codex1 회신 2 #2, 3 #1~3). 여기서는 모양만 본다 — 통신하지 않는다."""
     api._hidden = False
     window.show()
     window.restore()
-    window.evaluate_js('window.vaderTray=false;window.VaderMessenger&&window.VaderMessenger.wake();window.VaderUI&&window.VaderUI.resumeGraph()')
+    go = ''
+    if isinstance(ref, str):
+        conv, _, owner = ref.partition('@')
+        ok = _conv_ok(conv) and _owner_ok(owner)
+        go = f'window.VaderMessenger&&window.VaderMessenger.openConv({json.dumps(conv if ok else None)},{json.dumps(owner if ok else None)});'
+    window.evaluate_js('window.vaderTray=false;window.VaderMessenger&&window.VaderMessenger.wake();window.VaderUI&&window.VaderUI.resumeGraph();' + go)
+
+
+ALERT_CONVS = 3     # 한 번에 띄우는 대화 수 — 나머지는 앱의 배지로
+
+
+def _owner_ok(owner):
+    return isinstance(owner, str) and 0 < len(owner) <= 64 and all(c.isalnum() or c == '-' for c in owner)
+
+
+def _conv_ok(conv):
+    return isinstance(conv, str) and len(conv) <= 100 and conv.startswith(('dm:', 'room:')) and         all(c.isalnum() or c in ':-_' for c in conv)
+
+
+def _alert(tray, items):
+    """새로 받은 글을 대화마다 알림 하나로 — 보낸 사람·한 줄 미리보기 (마스터 2026-12-04: 카톡처럼).
+    누르면 그 대화가 열린다(트레이에 살아 있는 동안 — Rust 껍데기). 띄웠는지는 돌려주지 않는다: 메시지는 이미 받았다."""
+    if not tray or not isinstance(items, list):
+        return
+    convs = {}
+    for it in items:
+        if isinstance(it, dict) and _conv_ok(it.get('conv')) and all(isinstance(it.get(k), str) for k in ('who', 'room', 'text')):
+            convs.setdefault(it['conv'], []).append(it)
+    for conv, got in list(convs.items())[-ALERT_CONVS:]:
+        last, more = got[-1], len(got) - 1
+        text = (last['who'][:40] + ': ' if last['room'] else '') + last['text'][:120] + (f' (+{more})' if more else '')
+        title = (last['room'] or last['who'])[:60]
+        tell, owner = getattr(tray, 'notify_open', None), last.get('owner')   # pystray 는 누르기를 받지 못한다 — 알림만
+        ref = f'{conv}@{owner}' if _owner_ok(owner) else conv
+        try:
+            tell(text, title, ref) if tell else tray.notify(text, title)
+        except Exception:
+            pass
 
 
 def _watch_messenger(api, tray, sleep=time.sleep):
-    """트레이에 숨어 있는 동안 15초마다 메신저를 받아, 새 메시지면 알림. 내용·보낸 사람은 알림에 넣지 않는다.
-    폰에서 할 일 보기는 30초마다 맞춘다 — 실패하면(닫힌 서버·인터넷 끊김) 5분 쉰다."""
-    turn, rest = 0, 0
+    """트레이에 숨었거나 화면이 안 보이는 동안 15초마다 메신저를 받아, 새 글이면 보낸 사람·미리보기로 알린다.
+    폰은 _watch_phone 이 따로 맞춘다."""
     while True:
         sleep(15)
-        turn += 1
-        if rest:
-            rest -= 1
-        elif turn % 2 == 0:
-            try:
-                got = api.call('phone_sync')      # 잠겼으면 문이 막는다
-                if not got.get('ok'):
-                    rest = 20
-            except Exception:
-                rest = 20
         try:                                      # 못 보낸 할 일 공유·끝냄을 다시 보낸다 (메신저가 열렸을 때만 나간다)
             api.call('todo_flush')
         except Exception:
@@ -848,15 +937,42 @@ def _watch_messenger(api, tray, sleep=time.sleep):
                 api.call('todo_ack', {'cards': ids})
         except Exception:
             pass
-        if not api._hidden:
-            continue
+        if not (api._hidden or getattr(api, '_page_hidden', False)):
+            continue                              # 화면이 보이면 화면이 받는다 — 받은 글은 한 번의 sync 에서만 새 글이라 두 번 알리지 않는다
         try:
             got = api.call('messenger_sync')      # 잠겼으면 문이 막는다
-            n = got.get('ok') and (got.get('data') or {}).get('received') or 0
-            if n:
-                tray.notify(f'새 메시지 {n}개가 왔어요.', 'VaderAI 메신저')
+            new = got.get('ok') and (got.get('data') or {}).get('new')
+            if new and not (api._hidden or getattr(api, '_page_hidden', False)) and getattr(api, '_window', None):
+                # 받는 사이 창이 다시 보였다 — 화면이 판정한다(그 대화를 보고 있으면 조용히) (codex1 회신 2 #4)
+                api._window.evaluate_js(f'window.VaderMessenger&&window.VaderMessenger.alertNew({json.dumps(new)})')
+            else:
+                _alert(tray, new)
         except Exception:
             pass
+
+
+PHONE_SLOW, PHONE_FAST, PHONE_FAST_FOR = 15, 3, 120
+
+
+def _watch_phone(api, sleep=time.sleep, now=time.monotonic):
+    """폰과 맞추기 — 한 스레드만 순번·묶음을 올린다. 평소 15초, 폰 질문을 받은 뒤 2분은 3초.
+    질문 실행(모델 호출)은 따로 돌려 그동안에도 '답하는 중'·할 일 결과를 보낸다. 실패하면(닫힌 서버·인터넷 끊김) 5분 쉰다."""
+    fast_until, rest = 0.0, 0
+    while True:
+        sleep(PHONE_FAST if now() < fast_until else PHONE_SLOW)
+        if rest:
+            rest -= 1
+            continue
+        try:
+            got = api.call('phone_sync')          # 잠겼으면 문이 막는다
+        except Exception:
+            got = {}
+        if not got.get('ok'):
+            rest = 20
+            continue
+        if (got.get('data') or {}).get('pending'):
+            fast_until = now() + PHONE_FAST_FOR
+            Thread(target=api.call, args=('phone_asks',), daemon=True).start()   # 실행기는 하나만 돈다(phone._RUN)
 
 
 def close_requested(api, window, tray):
@@ -888,6 +1004,8 @@ def start(api, tray):
         screen_broker.start()   # 화면 자동화 엔진은 이 프로세스만 띄운다 — MCP 는 이 창구로 요청만
     except Exception:
         pass                    # 못 열면 화면 자동화만 안 된다(MCP 는 '닫힘' 을 받는다)
+    api._tray = tray
+    Thread(target=_watch_phone, args=(api,), daemon=True).start()
     if tray is not None:   # Rust 껍데기의 트레이는 hello 뒤에야 '있음' — 감시는 그 전부터 돈다 (codex1 Rust r2 P2-1)
         Thread(target=_watch_messenger, args=(api, tray), daemon=True).start()
 

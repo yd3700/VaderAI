@@ -59,6 +59,20 @@ def test_empty_or_long_titles_are_refused(isolated_settings):
     assert not (config.data_dir() / "todo.sqlite3").exists()
 
 
+def test_a_message_becomes_a_card_with_its_original_text_in_one_go(isolated_settings, monkeypatch):
+    c = todo.add("거래처 회신", note="원문 첫 줄\n둘째 줄")
+    assert todo.note(c["id"])["body"] == "원문 첫 줄\n둘째 줄"
+    with pytest.raises(todo.TodoError):                          # 원문이 너무 길면 카드도 만들지 않는다
+        todo.add("긴 원문", note="가" * (todo.BODY_MAX + 1))
+    assert [x["title"] for x in todo.cards()] == ["거래처 회신"]
+    assert todo.note(todo.add("메모 없음")["id"])["body"] == ""
+    real = todo._seal
+    monkeypatch.setattr(todo, "_seal", lambda t: real(t) if t != "깨질 원문" else 1 / 0)   # 둘째 쓰기(메모)만 실패
+    with pytest.raises(ZeroDivisionError):
+        todo.add("반만 남으면 안 됨", note="깨질 원문")
+    assert "반만 남으면 안 됨" not in [x["title"] for x in todo.cards()]
+
+
 def test_cards_keep_the_order_they_were_dragged_into_and_new_ones_go_last(isolated_settings):
     a = todo.add("가나메디칼 명세서 확인")
     b = todo.add("다라상사 견적 보내기")

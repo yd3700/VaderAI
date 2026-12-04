@@ -34,15 +34,34 @@ async function load(){
  if(loading||loaded)return;loading=true;clearTimeout(retry);
  try{const h=await api('chat_history');
   if(h.busy){status('앞 질문의 답을 기다리는 중…');retry=setTimeout(()=>{if(!box.hidden)load();},1500);return;}
-  loaded=true;stream.textContent='';
-  if(h.messages.length){const d=document.createElement('p');d.className='chat-divider';d.textContent='이전 대화';stream.append(d);}
-  h.messages.forEach(m=>bubble(m.role==='user'?'me':'ai',m.content));
-  if(!h.messages.length)intro();
+  loaded=true;draw(h.messages);
   stream.scrollTop=stream.scrollHeight;status('');
  }catch(e){status(e.message,true);}
  finally{loading=false;sync();}
  flush();   // '앞 답 기다리는 중' 으로 다시 묻는 동안(위 return)은 닿지 않는다 — 첫 질문을 계속 쥔다
 }
+let sig='';
+const sigOf=ms=>ms.length+JSON.stringify(ms.slice(-2));
+function draw(ms){
+ stream.textContent='';sig=sigOf(ms);
+ if(ms.length){const d=document.createElement('p');d.className='chat-divider';d.textContent='이전 대화';stream.append(d);}
+ ms.forEach(m=>bubble(m.role==='user'?'me':'ai',m.content));
+ if(!ms.length)intro();
+}
+// 폰에서 같은 비서에게 물은 턴도 보이게 (2026-12-04 폰 연동) — 열려 있는 동안 5초마다·창이 돌아올 때. 비차단 이력이라
+// 턴이 도는 중(busy)이면 마지막 화면을 그대로 둔다. 내가 묻거나 지우는 중엔 다시 그리지 않는다 (codex1 phone-pet-chat 회신 1 #5)
+// 묻기·지우기는 세대를 올린다 — 그 전에 떠난 조회 답은 버린다. 조회는 한 번에 하나 (codex1 phone-pet-chat 회신 2 #8)
+let gen=0,peeking=false;
+async function refresh(){
+ if(peeking||box.hidden||!loaded||loading||waiting||deleting||document.hidden)return;
+ peeking=true;const my=gen;
+ try{const h=await api('chat_history');
+  if(my!==gen||h.busy||waiting||deleting||sigOf(h.messages)===sig)return;
+  const end=nearEnd(),top=stream.scrollTop;draw(h.messages);stream.scrollTop=end?stream.scrollHeight:top;}
+ catch(e){}
+ finally{peeking=false;}
+}
+setInterval(refresh,5000);window.addEventListener('focus',refresh);
 // AI 가 없으면 이력은 보여 주되 보내기는 막고, 연결 버튼을 둔다.
 function sync(){
  const ready=state.aiReady!==false;box.classList.toggle("thinking",waiting);gate.hidden=ready;const off=!ready||waiting||deleting||!loaded;input.disabled=off;send.disabled=off;forget.disabled=waiting||deleting||!loaded;
@@ -52,7 +71,7 @@ function sync(){
 function flush(){if(!queued)return;const q=queued;queued=null;if(loaded&&state.aiReady!==false&&!waiting&&!deleting)say(q);else if(!input.value.trim())input.value=q;}
 async function say(text){
  text=String(text).trim();if(!text||waiting||deleting||!loaded||state.aiReady===false)return;
- waiting=true;sync();if(input.value.trim()===text)input.value='';   // 서랍에 남은 다른 초안(실패해 돌려준 질문)은 지우지 않는다
+ waiting=true;gen++;sync();if(input.value.trim()===text)input.value='';   // 서랍에 남은 다른 초안(실패해 돌려준 질문)은 지우지 않는다
  $('.chat-intro',stream)?.remove();
  const mine=bubble('me',text),pending=bubble('ai','답을 쓰는 중…','pending');pending.setAttribute('aria-busy','true');status('답을 쓰는 중…');
  try{const answer=await api('chat_say',{text});pending.remove();bubble('ai',answer);status('');}
@@ -65,8 +84,10 @@ async function wipe(){
  if(!loaded||waiting||deleting)return;
  if(armed){clearTimeout(armed);armed=null;forget.textContent='대화 지우기';
   // 지우는 답이 올 때까지 보내기를 막는다 — 늦게 온 삭제가 그새 보낸 말풍선을 지우지 않게 (codex1)
-  deleting=true;sync();
-  try{await api('chat_forget');stream.textContent='';intro();status('대화를 지웠어요');}catch(e){status(e.message,true);}
+  deleting=true;gen++;sync();
+  try{const r=await api('chat_forget');stream.textContent='';sig=sigOf([]);intro();
+   // 폰 쪽 답을 못 지웠으면 그렇다고 말한다 — 다시 누르면 폰 쪽만 다시 지운다 (codex1 phone-pet-chat 회신 5)
+   if(r&&r.phone_left)status('PC 대화는 지웠지만 폰에 보낸 답은 아직 못 지웠어요. 한 번 더 지워 주세요.',true);else status('대화를 지웠어요');}catch(e){status(e.message,true);}
   finally{deleting=false;sync();}return;}
  forget.textContent='한 번 더 누르면 지워요';armed=setTimeout(()=>{armed=null;forget.textContent='대화 지우기';},4000);
 }
@@ -81,7 +102,7 @@ box.addEventListener('focusout',e=>{const to=e.relatedTarget;if(!docked.matches&
 // 넓은 창에서 열어 두고 닫았으면 다시 열어 둔다 — 코어 다리가 붙은 뒤에
 const restore=()=>{try{if(docked.matches&&localStorage.getItem('vader.chat')==='open')open(true,false);}catch(e){}};
 VaderI18n.ready.then(restore);
-window.VaderChat={sync,close:()=>{if(!box.hidden)open(false,false);},
+window.VaderChat={sync,refresh,close:()=>{if(!box.hidden)open(false,false);},
  // 받지 못하면 false·'draft' — 메인 칸 초안을 그대로 둔다. 큐는 첫 로드 동안의 질문 하나뿐
  ask:t=>{if(waiting||deleting||state.aiReady===false)return false;
   open(true,false);   // 이력이 안 불렸으면 open 이 (다시) 부른다

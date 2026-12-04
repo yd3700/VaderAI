@@ -1318,10 +1318,16 @@ async function phoneOpen(start) {
    :'<div class="actions"><button type="button" class="button primary" id="phoneStart">폰 연결 시작</button></div>')
   +(r.waiting?'<p class="dialog-copy muted">코드로 확인되지 않은 연결 요청 '+r.waiting+'개는 연결하지 않았어요. 10분 뒤 사라져요.</p>':'')
   +'<p class="dialog-copy muted">연결한 폰은 할 일 내용(제목·날짜·알림 시각)을 받아요. 그 폰만 열 수 있게 잠그고 이 PC 가 서명해 보내요. 폰에서 끝냄·미루기를 누르면 이 PC 가 켜져 있고 잠겨 있지 않을 때 반영돼요. 끊어도 이미 폰에 보인 내용은 거둘 수 없어요.</p>'
-  +(r.phones.length?'<ul class="phone-list">'+r.phones.map(p=>'<li><b>'+esc(p.label)+'</b> · 연결됨 <button type="button" class="text-button muted" data-phone="'+esc(p.id)+'">끊기</button></li>').join('')+'</ul>':'<p class="muted">연결한 폰이 없어요.</p>')
+  +(r.phones.length?'<ul class="phone-list">'+r.phones.map(p=>'<li><b>'+esc(p.label)+'</b> · 연결됨 <button type="button" class="text-button muted" data-phone="'+esc(p.id)+'">끊기</button>'
+   +'<button type="button" class="phone-chat" role="switch" aria-checked="'+!!p.chat+'" data-chat="'+esc(p.id)+'"><span>비서 대화 허용</span><span class="toggle" aria-hidden="true"><span></span></span></button></li>').join('')+'</ul>'
+   +'<p class="dialog-copy muted">비서 대화를 허용하면 그 폰에서 이 PC 의 비서에게 물을 수 있고, 이 PC 의 최근 비서 대화(다른 허용 폰에서 물은 것 포함)가 그 폰에도 보여요. 질문과 대화 문맥은 이 PC 에서 고른 AI 로 가요. 질문은 10분이 지나면 실행하지 않고, 한 시간에 30개까지 답해요.</p>'
+   :'<p class="muted">연결한 폰이 없어요.</p>')
   +'<p id="dialogError" role="alert"></p>');
  const go=$('#phoneStart');if(go)go.onclick=()=>phoneOpen(true);
  d.querySelectorAll('[data-phone]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api('phone_revoke',{phone_id:b.dataset.phone});toast('폰 연결을 끊었어요.');await phoneOpen();}catch(e){b.disabled=false;dialogError(e.message);}});
+ d.querySelectorAll('[data-chat]').forEach(b=>b.onclick=async()=>{const on=b.getAttribute('aria-checked')!=='true';b.disabled=true;
+  try{await api('phone_chat',{phone_id:b.dataset.chat,on});b.setAttribute('aria-checked',String(on));toast(on?'이 폰에서 비서에게 물을 수 있어요. 15초 안에 폰에 보여요.':'이 폰의 비서 대화를 껐어요. 기다리던 질문도 실행하지 않아요.');}
+  catch(e){dialogError(e.message);}finally{b.disabled=false;}});
  clearTimeout(phoneOpen.t);
  if(r.code)phoneOpen.t=setTimeout(()=>{if(d.open&&$('.phone-code'))phoneOpen();},3000);   // 창이 열린 동안만 폰을 기다린다
  const before=phoneOpen.count;phoneOpen.count=r.phones.length;if(before!=null&&r.phones.length>before)toast('폰을 연결했어요. 30초 안에 할 일이 폰으로 가요.');
@@ -1708,7 +1714,9 @@ async function openAccount() {
 $('#accountButton').onclick=openAccount;
 window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)));
 matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',e=>{state.motion=e.matches;applyMotion();});
-window.VaderUI={notice:toast,recordingEnded,resumeGraph,receiveDrop(paths){
+window.VaderUI={notice:toast,recordingEnded,resumeGraph,
+ // 메신저 [할 일로] → [보기] — '오늘' 탭으로, 목록을 받은 뒤 그 카드의 포스트잇 (codex1 회신 2 #5)
+ async openTodo(id){state.todoTab='today';navigate('todo');await loadTodos(true);if(state.todos?.some(c=>c.id===id))await noteLoad(id,'');},receiveDrop(paths){
  if(window.VaderMessenger?.receiveDrop(paths))return;   // 대화창에 놓은 사진
  const key=keyDrop;keyDrop=null;
  if(key&&Date.now()-key.at<10000){if(paths.length)key.take(paths[0]);return;}

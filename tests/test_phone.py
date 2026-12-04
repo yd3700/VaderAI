@@ -158,3 +158,250 @@ def test_a_lost_upload_never_reuses_its_sequence_number_and_totals_tell_the_phon
     phone.sync()
     last = fp.open("p1", server["puts"][-1]["box"], pc_key)
     assert last["seq"] == 3 and len([c for c in last["cards"] if c["state"] == "open"]) == 1 and last["totals"]["open"] == 3
+
+
+def _seal_ask(pc_ecdh, pid, nonce, exp, text):
+    """폰 브라우저와 같은 식으로 질문을 PC 질문 키로 잠근다."""
+    import os
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), phone._unb64u(pc_ecdh))
+    mine = ec.generate_private_key(ec.SECP256R1())
+    info = (phone.ASK_INFO + pid).encode()
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=info).derive(mine.exchange(ec.ECDH(), peer))
+    iv = os.urandom(12)
+    epk = mine.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    aad = f"{phone.ASK_INFO}{pid}|{nonce}|{exp}".encode()
+    return phone._b64u(epk + iv + AESGCM(key).encrypt(iv, text.encode(), aad))
+
+
+def _paired(server):
+    fp = FakePhone(phone.start()["code"])
+    server["phones"] = [_pending(fp, "p1")]
+    phone.phones()
+    return fp, server["approved"]["p1"]["pc_key"]
+
+
+def test_a_phone_asks_the_same_assistant_only_when_allowed_and_each_question_runs_once(server, monkeypatch):
+    """폰 질문 — PC 에서 허용한 폰만, 잠근 질문을 PC 키로만 풀고, 접수 → 실행 중 → 완료. 같은 질문은 한 번만 (codex1 회신 1)."""
+    import time as clock
+    fp, pc_key = _paired(server)
+    talk = [{"role": "user", "content": "PC 에서 물은 말"}, {"role": "assistant", "content": "PC 에서 받은 답"}]
+    phone.sync(history=lambda: talk)
+    box = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    assert box["features"] == ["ask1"] and box["chat_ok"] is False and "chat" not in box   # 허용 전엔 대화를 싣지 않는다
+    exp = int(clock.time()) + 300
+
+    def ask(nonce, text, kid=None, when=exp):
+        body = {"v": 1, "op": "ask", "phone": "p1", "nonce": nonce, "kid": kid or box["kid"], "exp": when,
+                "ct": _seal_ask(box["pc_ecdh"], "p1", nonce, when, text)}
+        return {"id": "o-" + nonce, "phone_id": "p1", **fp.op("p1", body)}
+
+    server["ops"] = [ask("q0", "허용 전 질문")]
+    phone.sync(history=lambda: talk)
+    assert fp.open("p1", server["puts"][-1]["box"], pc_key)["asks"]["q0"]["s"] == "refused"
+
+    phone.set_chat("p1", True)
+    asked = []
+    server["ops"] = [ask("q1", "오늘 할 일 알려 줘"), ask("q2", "두 번째 — 하나씩만"),
+                     ask("q3", "만료", when=int(clock.time()) - 1), ask("q4", "옛 키", kid="old")]
+    phone.sync(history=lambda: talk)
+    states = {n: a["s"] for n, a in fp.open("p1", server["puts"][-1]["box"], pc_key)["asks"].items()}
+    assert states == {"q0": "refused", "q1": "queued", "q2": "busy", "q3": "expired", "q4": "rekeyed"}
+    assert phone.pending() and phone.run_asks(lambda t: asked.append(t) or "답: " + t) == 1
+    assert asked == ["오늘 할 일 알려 줘"] and not phone.pending()
+    server["ops"] = [ask("q1", "오늘 할 일 알려 줘")]                    # 같은 질문이 다시 와도
+    phone.sync(history=lambda: talk + [{"role": "user", "content": "오늘 할 일 알려 줘"}])
+    got = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    assert phone.run_asks(lambda t: asked.append(t)) == 0 and asked == ["오늘 할 일 알려 줘"]
+    assert got["asks"]["q1"] == {"s": "done", "a": "답: 오늘 할 일 알려 줘"} and got["chat_ok"] is True
+    assert got["chat"][-1]["content"] == "오늘 할 일 알려 줘"             # 허용한 폰은 같은 대화를 본다
+
+
+def test_an_ask_cut_off_by_shutdown_is_never_resent_and_a_lock_keeps_it_waiting(server, monkeypatch):
+    import time as clock
+    fp, pc_key = _paired(server)
+    phone.set_chat("p1", True)
+    phone.sync()
+    box = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    exp = int(clock.time()) + 300
+    for n in ("a1", "a2"):
+        body = {"v": 1, "op": "ask", "phone": "p1", "nonce": n, "kid": box["kid"], "exp": exp,
+                "ct": _seal_ask(box["pc_ecdh"], "p1", n, exp, "질문 " + n)}
+        server["ops"] = [{"id": "o" + n, "phone_id": "p1", **fp.op("p1", body)}]
+        phone.sync()
+        if n == "a1":
+            def locked(text):
+                raise phone.AskLater()
+            assert phone.run_asks(locked) == 0 and phone.pending()      # 잠겼다 — 실행하지 않고 그대로 기다린다
+            phone._ledger().execute("UPDATE phone_asks SET state='running' WHERE nonce='a1'")   # 실행 중에 앱이 꺼졌다
+            monkeypatch.setattr(phone, "_recovered", False)
+    sent = []
+    phone.run_asks(lambda t: sent.append(t) or "ok")
+    states = {r["nonce"]: r["state"] for r in phone._ledger().execute("SELECT nonce, state FROM phone_asks")}
+    assert sent == [] and states == {"a1": "unknown", "a2": "busy"}       # 공급자에 갔는지 모르는 질문은 다시 보내지 않는다
+
+
+def test_turning_chat_off_drops_waiting_questions_and_the_conversation_from_the_box(server):
+    import time as clock
+    fp, pc_key = _paired(server)
+    phone.set_chat("p1", True)
+    phone.sync(history=lambda: [{"role": "user", "content": "비밀 아님"}])
+    box = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    assert box["chat"] == [{"role": "user", "content": "비밀 아님"}]
+    exp = int(clock.time()) + 300
+    body = {"v": 1, "op": "ask", "phone": "p1", "nonce": "z1", "kid": box["kid"], "exp": exp,
+            "ct": _seal_ask(box["pc_ecdh"], "p1", "z1", exp, "허용 끄기 전")}
+    server["ops"] = [{"id": "oz", "phone_id": "p1", **fp.op("p1", body)}]
+    phone.sync(history=lambda: [])
+    phone.set_chat("p1", False)
+    assert phone.run_asks(lambda t: 1 / 0) == 0
+    phone.sync(history=lambda: [{"role": "user", "content": "비밀 아님"}])
+    last = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    assert "chat" not in last and last["chat_ok"] is False and last["asks"]["z1"]["s"] == "refused"
+
+
+def _queue(server, fp, box, nonce, text="질문"):
+    import time as clock
+    exp = int(clock.time()) + 300
+    body = {"v": 1, "op": "ask", "phone": "p1", "nonce": nonce, "kid": box["kid"], "exp": exp,
+            "ct": _seal_ask(box["pc_ecdh"], "p1", nonce, exp, text)}
+    server["ops"] = [{"id": "o" + nonce, "phone_id": "p1", **fp.op("p1", body)}]
+    phone.sync()
+
+
+def test_a_lock_after_the_call_ends_as_unknown_and_a_reply_after_revoking_never_reaches_the_phone(server):
+    """부른 뒤 잠기면 다시 보내지 않고 unknown. 실행 중에 허용을 끄면 그 답은 폰에 가지 않는다 (codex1 회신 2 #1·2)."""
+    fp, pc_key = _paired(server)
+    phone.set_chat("p1", True)
+    phone.sync()
+    box = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    calls = []
+
+    def locked_after(text):
+        calls.append(text)
+        raise phone.AskUnknown()
+    _queue(server, fp, box, "u1")
+    phone.run_asks(locked_after)
+    phone.run_asks(locked_after)
+    assert calls == ["질문"] and not phone.pending()
+
+    def revoked_meanwhile(text):
+        phone.set_chat("p1", False)                   # 답을 쓰는 사이 PC 에서 허용을 껐다
+        return "철회 뒤에 나온 답"
+    _queue(server, fp, box, "u2")
+    phone.run_asks(revoked_meanwhile)
+    phone.sync(history=lambda: [{"role": "assistant", "content": "철회 뒤에 나온 답"}])
+    last = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    assert last["asks"]["u1"] == {"s": "unknown"} and last["asks"]["u2"] == {"s": "done"}   # 상태만, 본문 없음
+    assert "chat" not in last and last["chat_ok"] is False
+
+
+def test_a_long_reply_is_cut_for_the_box_and_a_full_box_drops_chat_then_reply_bodies_but_still_carries_todos(server, monkeypatch):
+    fp, pc_key = _paired(server)
+    phone.set_chat("p1", True)
+    phone.sync()
+    box = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    _queue(server, fp, box, "l1")
+    phone.run_asks(lambda t: "가" * 5000)
+    long_talk = [{"role": "assistant", "content": "나" * 3000}] * 5
+    phone.sync(history=lambda: long_talk)
+    got = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    assert len(got["asks"]["l1"]["a"]) == phone.REPLY_SHOWN and len(got["chat"]) == 5
+    todo.add("가나메디칼 명세서 확인")
+    monkeypatch.setattr(phone, "BOX_MAX", 9000)        # 대화·답을 다 실을 수 없는 크기
+    phone.sync(history=lambda: long_talk)
+    tight = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    assert tight["chat"] == [] and tight["asks"]["l1"] == {"s": "done"} and tight["cards"][0]["title"] == "가나메디칼 명세서 확인"
+
+
+def test_forgetting_the_chat_on_the_pc_drops_old_reply_bodies_from_every_later_box(server):
+    """PC 에서 [대화 지우기] — 이후 묶음의 chat 과 asks 둘 다에서 지운 턴의 본문이 빠진다. 상태는 남는다 (codex1 회신 3 #1)."""
+    fp, pc_key = _paired(server)
+    phone.set_chat("p1", True)
+    phone.sync()
+    box = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    _queue(server, fp, box, "f1")
+    phone.run_asks(lambda t: "지울 답")
+    phone.sync(history=lambda: [{"role": "assistant", "content": "지울 답"}])
+    assert fp.open("p1", server["puts"][-1]["box"], pc_key)["asks"]["f1"]["a"] == "지울 답"
+    phone.forget()
+    phone.sync(history=lambda: None)                  # 답 쓰는 중이라 이력을 못 읽어도 옛 사본을 싣지 않는다
+    last = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    assert last["chat"] == [] and last["asks"]["f1"] == {"s": "done"}
+
+
+def test_a_sync_that_read_first_never_publishes_its_old_history_after_a_newer_one(server):
+    """감시기와 [허용] 바꾸기의 동기화가 겹쳐도 읽기부터 올리기까지 한 번에 하나 — 마지막 묶음이 최신이다 (회신 3 #2)."""
+    import threading
+    fp, pc_key = _paired(server)
+    phone.set_chat("p1", True)
+    entered, release = threading.Event(), threading.Event()
+
+    def old():
+        entered.set()
+        release.wait(5)                               # 이력을 읽고 멈춘 사이
+        return [{"role": "user", "content": "옛 이력"}]
+    first = threading.Thread(target=phone.sync, kwargs={"history": old})
+    first.start()
+    entered.wait(5)
+    second = threading.Thread(target=phone.sync, kwargs={"history": lambda: [{"role": "user", "content": "새 이력"}]})
+    second.start()
+    second.join(1)                                    # 잠금이 없으면 이 사이 새 이력이 먼저 올라간다
+    release.set()
+    first.join(5)
+    second.join(5)
+    last = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    assert last["chat"] == [{"role": "user", "content": "새 이력"}]
+
+
+def test_a_reply_that_lands_after_the_chat_was_forgotten_keeps_only_its_state(server):
+    """모델 답이 왔고 턴 잠금이 풀린 뒤, 원장에 쓰기 전에 지웠다 — 그 답은 본문 없이 상태만 (codex1 회신 4 #1)."""
+    fp, pc_key = _paired(server)
+    phone.set_chat("p1", True)
+    phone.sync()
+    box = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    _queue(server, fp, box, "g1")
+
+    def answered_then_forgotten(text):
+        phone.forget()                                 # 실행기가 답을 쓰기 직전에 [대화 지우기]
+        return "지운 뒤에 쓰일 뻔한 답"
+    phone.run_asks(answered_then_forgotten)
+    phone.sync(history=lambda: [])
+    assert fp.open("p1", server["puts"][-1]["box"], pc_key)["asks"]["g1"] == {"s": "done"}
+
+
+def test_a_forget_that_failed_on_the_ledger_blocks_publishing_until_it_is_redone(server, monkeypatch):
+    """원장 갱신이 실패해도 옛 답을 다시 올리지 않는다 — 동기화가 먼저 지우기를 다시 하고, 실패하면 올리지 않는다 (회신 4 #2)."""
+    fp, pc_key = _paired(server)
+    phone.set_chat("p1", True)
+    phone.sync()
+    box = fp.open("p1", server["puts"][-1]["box"], pc_key)
+    _queue(server, fp, box, "h1")
+    phone.run_asks(lambda t: "옛 답")
+    phone.sync(history=lambda: [])
+    real = phone._ledger
+
+    class Broken:
+        def __init__(self, con):
+            self.con = con
+
+        def execute(self, sql, *a):
+            if "reply=NULL" in sql:
+                raise RuntimeError("database is locked")
+            return self.con.execute(sql, *a)
+
+        def __getattr__(self, name):
+            return getattr(self.con, name)
+    monkeypatch.setattr(phone, "_ledger", lambda: Broken(real()))
+    with pytest.raises(RuntimeError):
+        phone.forget()
+    puts = len(server["puts"])
+    with pytest.raises(RuntimeError):
+        phone.sync(history=lambda: [])
+    assert len(server["puts"]) == puts                 # 못 지웠으면 올리지 않는다
+    monkeypatch.setattr(phone, "_ledger", real)
+    phone.sync(history=lambda: [])
+    assert fp.open("p1", server["puts"][-1]["box"], pc_key)["asks"]["h1"] == {"s": "done"}
