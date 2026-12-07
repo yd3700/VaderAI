@@ -154,6 +154,30 @@ def add(title: str, due: str = "", remind_at: str = "", note: str = "") -> dict:
     return _card(con.execute("SELECT * FROM cards WHERE id=?", (cid,)).fetchone(), now)
 
 
+def rename(card_id: str, title: str, rev: str | None = None) -> list[dict]:
+    """제목 고치기 (마스터 2026-12-07). 내 카드만 — 공유한 카드는 받은 쪽 제목과 어긋나므로 공유를 거둔 뒤에."""
+    title = (title or "").strip()
+    if not title or len(title) > TITLE_MAX:
+        raise TodoError(f"할 일은 1~{TITLE_MAX}자로 적어 주세요.")
+    con = _db()
+    row = _one(con, card_id)
+    if row["owner"]:
+        raise TodoError("공유받은 할 일은 고칠 수 없어요. 보낸 사람에게 말해 주세요.")
+    if row["share_id"]:
+        raise TodoError("공유한 할 일은 공유를 취소한 뒤 고쳐 주세요.")
+    if row["state"] != "open":
+        raise TodoError("끝낸 할 일은 고칠 수 없어요.")
+    if rev is not None and not str(rev).isdigit():
+        raise TodoError("잘못된 판 번호입니다.")
+    # 조건을 바꾸는 문장 안에서 다시 본다 — 확인과 저장 사이에 공유·끝냄이 끼어도 고치지 않는다 (codex1 회신 1 #3)
+    cur = con.execute("UPDATE cards SET title=?, rev=rev+1 WHERE id=? AND owner IS NULL AND share_id IS NULL"
+                      " AND state='open' AND (? IS NULL OR rev=?)",
+                      (_seal(title), card_id, rev, None if rev is None else int(rev)))
+    if not cur.rowcount:
+        raise TodoError("그 사이 할 일이 바뀌어 적용하지 않았습니다.")
+    return cards()
+
+
 def cards(now: datetime | None = None) -> list[dict]:
     """열린 카드 전부 + 오늘 끝낸 카드. 사람이 끌어 정한 순서가 먼저, 그다음(새로 적은 것)은 날짜순·미룬 횟수 많은 것 먼저."""
     now = now or _now()

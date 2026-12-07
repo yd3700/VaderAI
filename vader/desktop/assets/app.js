@@ -141,7 +141,7 @@ function render(route=false) {
  if(!route&&$('.scene',main))$('.scene',main).style.animation='none';
  mountAgent();applyMotion();
  main.classList.toggle('core-fit',state.page==='core');
- if(state.page==='core'&&$('#dropzone')){bindDrop();bindOrbit();placeGraph();fitGraph();animateGraph();}
+ if(state.page==='core'&&$('#dropzone')){bindDrop();bindOrbit();focusLabels($('.core-stage',main));placeGraph();fitGraph();animateGraph();}
  logTerminal.mount($('[data-log-mount]'),state.job);
  mountConsole(termFocus);
  logTerminal.setConnected(state.connected);
@@ -179,23 +179,24 @@ const SPIRAL=Array.from({length:6},(_,k)=>'<path d="'+Array.from({length:40},(_,
 function coreStage(ids, nexus) {
  const n=ids.length, r=taskRunes[state.task];
  if(state.yaw==null||state.graphN!==n){state.graphN=n;const t=aimAt(runeDir(ids.indexOf(state.task),n));state.yaw=state.yawTo=t[0];state.pitch=state.pitchTo=t[1];}
- return '<div class="core-stage spins'+(state.msgReady?' has-hub':'')+(state.todos!=null?' has-todo':'')+'" style="--rune:'+r.color+';--rune-rgb:'+r.rgb+'"><div class="graph-world">'
-  +'<div class="nebula neb-rune" aria-hidden="true"></div>'+(state.msgReady?'<div class="nebula neb-msg" aria-hidden="true"></div>':'')+(state.todos!=null?'<div class="nebula neb-todo" aria-hidden="true"></div>':'')+nexus
+ return '<div class="core-stage spins'+(state.msgReady?' has-hub':'')+(state.todos!=null?' has-todo':'')+'" data-focus="'+(state.focus||'')+'" style="--rune:'+r.color+';--rune-rgb:'+r.rgb+'"><div class="graph-world">'
+  +orbitTrails()+mainFace()+'<div class="nebula neb-rune" aria-hidden="true"></div>'+(state.msgReady?'<div class="nebula neb-msg" aria-hidden="true"></div>':'')+(state.todos!=null?'<div class="nebula neb-todo" aria-hidden="true"></div>':'')+nexus
   +'<svg class="graph-links" aria-hidden="true">'+ids.map(id=>'<line style="--rune-rgb:'+taskRunes[id].rgb+'"/>').join('')+'</svg>'
   +'<div class="orbit" role="group" aria-label="실행할 룬 · 끌어서 돌리거나 ←/→ 로 골라요">'
   +ids.map(id=>'<button type="button" id="rune-'+esc(id)+'" class="orbit-item'+(id===state.task?' front':'')+'" data-ring="'+esc(id)+'" aria-pressed="'+(id===state.task)+'" tabindex="'+(id===state.task?0:-1)+'">'+sigil(id)+'<span>'+esc(taskRunes[id].name)+'</span></button>').join('')
   +'</div>'+friendRing()+todoRing()+'<svg class="vortex" viewBox="-1 -1 2 2" aria-hidden="true">'+SPIRAL+'</svg></div><p class="vortex-note">'+VaderI18n.t('놓으면 {0} 실행','<b>'+esc(r.name)+'</b>')+'</p>'
+  +'<div class="warp" aria-hidden="true"></div><button type="button" class="graph-pick" data-action="pickFile">'+icon('up')+'<span>파일 선택</span></button>'
   +'<button type="button" class="graph-home" data-action="graphHome" title="처음 자리로 (그래프 빈 곳을 두 번 눌러도 돼요)">'+icon('core')+'<span>처음 자리</span></button></div>';
 }
-// 메인 맨 아래 AI 비서 칸 (마스터 2026-12-03 — 찾기 칸 대신). 보내면 오른쪽 대화 서랍(chat.js)이 열려 이어서 대화한다.
-function mainAskDock() {
- return '<div class="todo-dock main-dock"><form class="todo-add" id="mainAsk">'+icon('chat')+'<label class="sr-only" for="mainAskInput">AI 비서에게 묻기</label><input id="mainAskInput" maxlength="2000" placeholder="AI 비서에게 물어보세요" autocomplete="off" value="'+esc(state.askDraft||'')+'"><button type="submit" class="button primary">묻기</button></form></div>';
+// AI 얼굴 = 우리은하의 중심 (마스터 2026-12-07). 룬·할 일·메신저 코어가 이 둘레를 돈다. 누르면 오른쪽 대화 서랍(chat.js)이 열린다.
+// 마우스를 올리면 자리는 그대로, 표정으로 반응한다 — 눈이 웃는 반달로, 입이 크게 (마스터 2026-12-07)
+const AI_FACE='<svg viewBox="0 0 64 64" aria-hidden="true"><circle class="face-ring" cx="32" cy="32" r="29"/><rect class="face-eye" x="20" y="24" width="7" height="11" rx="3.5"/><rect class="face-eye" x="37" y="24" width="7" height="11" rx="3.5"/><path class="face-joy" d="M19 31q4.5-6 9 0M36 31q4.5-6 9 0"/><path class="face-mouth" d="M24 42q8 6 16 0"/></svg>';
+function mainFace() {
+ return '<button type="button" id="mainFace" class="ai-face" data-action="openChat" aria-label="AI 비서와 대화" title="AI 비서와 대화">'+AI_FACE+'</button>';
 }
-function mainAsk() {
- const i=$('#mainAskInput'),t=(i?.value||'').trim();if(!t)return;
+function openChat() {
  if(state.aiReady===false){toast(T('대화에 쓸 AI 가 연결되지 않았어요.'));return;}
- const r=window.VaderChat?.ask(t);if(r!==true){toast(T(r==='draft'?'대화 창에 아직 보내지 않은 글이 있어요.':'앞 질문의 답을 기다리는 중이에요.'));return;}
- state.askDraft='';i.value='';
+ window.VaderChat?.open();
 }
 // 메신저 친구 — 룬보다 한 겹 바깥 공. 상태는 messenger.js 가 state.friends 에 넣는다.
 // 누르면 그 친구와의 대화 서랍. 마지막 '친구' 노드는 아이디로 찾기.
@@ -257,8 +258,56 @@ const view={x:0,y:0,zoom:1},viewTo={x:0,y:0,zoom:1},pan={vx:0,vy:0};   // 화면
 const fview={yaw:0,pitch:-.35,vy:0,vp:0,drag:false};   // 메신저 공 — 룬 공과 따로 돈다. vy·vp 는 놓은 뒤 관성(라디안/ms)
 const DRIFT=.00006;   // 손을 놓으면 메신저 공은 아주 천천히 돈다 (초당 약 3.4도)
 // 메신저 구심점 — 룬 공 옆(좁은 창은 위). 반지름 R 단위.
-const hubAt=wide=>wide?[2.6,-.35]:[0,-1.55];   // 넓은 창은 키워드 겹까지 룬 공과 안 겹치게
-const todoAt=wide=>wide?[-2.6,-.35]:[0,2.05];   // 할 일은 메신저 반대편 (좁은 창은 아래 — CSS has-todo 가 아래 여백을 늘린다)
+// 공전 (마스터 2026-12-07) — AI 얼굴이 은하 중심, 코어들은 그 둘레의 기울어진 원반 위를 돈다. 처음엔 얼굴 바로 아래 룬, 그다음 할 일, 메신저.
+// 반지름 R 단위. 넓은 창은 납작한 원반(옆으로), 좁은 창은 세로로 긴 고리. 움직임을 끄면 처음 자리에 멈춘다. 파일을 끄는 동안도 멈춘다.
+const galaxy={a:0},ORBIT=TAU/240000;   // 4분에 한 바퀴
+// 코어 들어가기 (마스터 2026-12-07 — 우주 시뮬레이션처럼). 기본은 얼굴과 코어만 공전하고 세부(룬·친구·키워드·할 일)는 숨긴다.
+// 코어를 누르면 워프하며 그 코어로 줌인 — 세부가 그 코어 둘레를 돈다. 그 코어를 다시 누르거나 Esc·[처음 자리] 면 줌아웃해 은하로.
+// fx[k].d = 세부 보이기(0..1), fx[k].f = 그 코어 보이기. 목표를 부드럽게 따라간다. 움직임을 끄면 바로.
+const fx={core:{d:0,f:1},todo:{d:0,f:1},msg:{d:0,f:1},face:{d:0,f:1}},warp={from:null,t0:0,dur:900,timer:0},hubXY={};
+const RUNE_DRIFT=.00012;   // 룬 코어에 들어가 있으면 룬 공이 천천히 돈다 (초당 약 7도)
+function fxStep(dt,calm) {
+ for(const k in fx){const t=fx[k],d=k===state.focus?1:0,f=!state.focus||k===state.focus?1:0,a=calm?1:1-Math.exp(-dt/(state.focus?260:180));
+  t.d+=(d-t.d)*a;t.f+=(f-t.f)*a;if(Math.abs(t.d-d)<.002)t.d=d;if(Math.abs(t.f-f)<.002)t.f=f;}
+}
+function focusLabels(stage) {
+ const z=$('#dropzone',stage),m=$('#friend-hub',stage),t=$('#todo-hub',stage),back=T('은하로 돌아가기');
+ if(z)z.setAttribute('aria-label',state.focus==='core'?back:T('룬 코어 들어가기 (파일은 끌어 놓아도 돼요)'));
+ if(m)m.setAttribute('aria-label',state.focus==='msg'?back:T('메신저 코어 들어가기'));
+ if(t)t.setAttribute('aria-label',state.focus==='todo'?back:T('할 일 코어 들어가기'));
+}
+function warpTo(k) {
+ const stage=$('.core-stage',main);if(!stage||state.focus===(k||null))return;
+ state.focus=k||null;stage.dataset.focus=k||'';viewMoved=false;pan.vx=pan.vy=0;
+ if(!k)Object.assign(viewTo,homeView());
+ warp.from=state.motion?null:{...view};warp.t0=performance.now();warp.dur=k?900:750;   // 나갈 때가 더 빠르다
+ if(!state.motion){stage.classList.remove('warp-in','warp-out');void stage.offsetWidth;stage.classList.add(k?'warp-in':'warp-out');
+  clearTimeout(warp.timer);warp.timer=setTimeout(()=>stage.classList.remove('warp-in','warp-out'),warp.dur);}
+ focusLabels(stage);animateGraph();
+}
+
+const orbitR=wide=>wide?[3.2,1.4]:[1.1,3.0];   // 코어끼리·얼굴과 넉넉히 떨어지게 (마스터 2026-12-07 '너무 가운데 몰렸다')
+const galaxyBox={};   // 은하 전체의 가운데·반폭·반높이 — [처음 자리]가 이 상자를 창에 꽉 차게 맞춘다
+const galaxyKeys=()=>['core',...(state.todos!=null?['todo']:[]),...(state.msgReady?['msg']:[])];
+const orbitT=k=>{const ks=galaxyKeys();return galaxy.a+Math.PI/2+ks.indexOf(k)*TAU/ks.length;};
+function orbitAt(k,wide,t=orbitT(k)) {const [ox,oy]=orbitR(wide);return [Math.cos(t)*ox,Math.sin(t)*oy];}
+// 궤도 띠와 혜성 꼬리 (마스터 2026-12-07 '핼리혜성처럼') — 은하에서만. 꼬리는 지나온 궤도 위의 짧은 조각들, 뒤로 갈수록 가늘고 흐리다.
+const TRAIL_N=18,TRAIL_STEP=.05,TRAIL_RGB={core:'var(--rune-rgb)',todo:'201,210,255',msg:'116,223,187'};
+function orbitTrails() {
+ return '<svg class="orbit-trails" aria-hidden="true"><ellipse class="orbit-band"/><ellipse class="orbit-line"/>'
+  +galaxyKeys().map(k=>'<g data-trail="'+k+'" style="--trail:'+TRAIL_RGB[k]+'">'+'<line/>'.repeat(TRAIL_N)+'</g>').join('')+'</svg>';
+}
+function placeTrails(stage,cx0,cy0,R,wide,dim) {
+ const svg=$('.orbit-trails',stage);if(!svg)return;
+ const show=fx.face.f*dim;svg.style.opacity=show.toFixed(3);svg.classList.toggle('gone',show<.02);if(show<.02)return;
+ const [ox,oy]=orbitR(wide);
+ svg.querySelectorAll('ellipse').forEach(e=>{e.setAttribute('cx',cx0);e.setAttribute('cy',cy0);e.setAttribute('rx',(ox*R).toFixed(1));e.setAttribute('ry',(oy*R).toFixed(1));});
+ svg.querySelectorAll('[data-trail]').forEach(g=>{const k=g.dataset.trail,o=live(k)[0],t=orbitT(k),ls=g.children;
+  const at=j=>{const p=orbitAt(k,wide,t-j*TRAIL_STEP);return [cx0+(p[0]+o[0])*R,cy0+(p[1]+o[1])*R];};
+  let a=at(0);for(let j=0;j<ls.length;j++){const b=at(j+1),f=1-j/ls.length,l=ls[j];
+   l.setAttribute('x1',a[0].toFixed(1));l.setAttribute('y1',a[1].toFixed(1));l.setAttribute('x2',b[0].toFixed(1));l.setAttribute('y2',b[1].toFixed(1));
+   l.style.strokeWidth=(1+7*f*f).toFixed(2);l.style.opacity=(.6*Math.pow(f,1.5)).toFixed(3);a=b;}});
+}
 const vortex={on:false,spin:0,pull:0,gone:0};
 // 구심점 옮기기 (마스터 2026-12-03 — 메신저·파일 선택·할 일이 겹친다). 잡고 끌면 그 자리에 둔다. 넓은/좁은 창 따로, R 단위라 창 크기를 따라간다.
 // 이 PC 의 보기 설정이라 화면 저장소에 둔다. [처음 자리] 가 되돌린다.
@@ -302,19 +351,22 @@ function placeGraph(now=performance.now()) {
   stage.style.setProperty('--lz',(view.zoom/(h.zoom||1)).toFixed(3));}   // 처음 자리 대비 배율 — 노드 글자가 작은 것부터 사라진다 (shell.css)
  const cx0=world.clientWidth/2,cy0=core.offsetTop+core.offsetHeight/2;
  // 친구 겹이 창 폭 안에 들도록 반지름을 정한다. 좁은 창(카톡 크기)은 세로로 늘린 공 — 남는 세로 공간을 쓴다.
- const wide=world.clientWidth>=520,hub=state.msgReady?hubAt(wide):state.todos!=null?todoAt(wide):[0,0],ky=wide?1:1.35;
- const squeeze=(1-.42*vortex.pull)*(1-vortex.gone),outer=cx0-44,R=Math.min(core.offsetHeight*1.05,outer/(Math.abs(hub[0])+.75))*squeeze,RF=R*.62;
+ const wide=world.clientWidth>=520,ky=wide?1:1.35;
+ const squeeze=(1-.42*vortex.pull)*(1-vortex.gone),R=core.offsetHeight*1.05*squeeze,RF=R*.62;   // 세부 고리는 코어 크기로만 — 창 폭으로 줄이면 좁은 창에서 룬이 코어·서로에 겹친다 (마스터 2026-12-07). 창 맞춤은 배율이
  const dim=1-vortex.gone,bob=state.motion?0:3;
  if(graphWide!==wide&&Object.keys(slide).length){for(const k in slide)delete slide[k];savePos();}   // 넓은/좁은 창이 바뀌면 관성은 새 배치에 얹지 않는다 — 옛 배치의 지금 자리는 저장 (codex1 회신 2)
  graphR=R||1;graphWide=wide;
- const [co,cc]=live('core'),cx=cx0+co[0]*R,cy=cy0+co[1]*R,ccx=cx0+cc[0]*R,ccy=cy0+cc[1]*R;   // 파일 선택(룬 공)을 옮긴 만큼 — 원 자체와 회오리도 같이. 룬은 한 박자 늦게
- core.style.translate=(cx-cx0).toFixed(1)+'px '+(cy-cy0).toFixed(1)+'px';stage.style.setProperty('--cdx',(cx-cx0).toFixed(1)+'px');stage.style.setProperty('--cdy',(cy-cy0).toFixed(1)+'px');
+ {const [ox,oy]=orbitR(wide);Object.assign(galaxyBox,{cx:cx0,cy:cy0,hw:ox*R+90,hh:oy*R+R*.5+40});}   // 공전 끝자리 + 코어 크기(룬 원 반지름 약 0.5R, 이름표)
+ {const f=$('#mainFace',world);if(f){f.style.transform='translate('+cx0.toFixed(1)+'px,'+cy0.toFixed(1)+'px)';f.style.opacity=(dim*fx.face.f).toFixed(3);f.classList.toggle('gone',fx.face.f<.05);}}   // 얼굴은 늘 가운데
+ let pd=1;   // 지금 그리는 묶음의 세부 보이기 — put 이 곱한다
+ const oc=orbitAt('core',wide),[co,cc]=live('core'),cx=cx0+(oc[0]+co[0])*R,cy=cy0+(oc[1]+co[1])*R,ccx=cx0+(oc[0]+cc[0])*R,ccy=cy0+(oc[1]+cc[1])*R;   // 파일 선택(룬 공)을 옮긴 만큼 — 원 자체와 회오리도 같이. 룬은 한 박자 늦게
+ core.style.translate=(cx-cx0).toFixed(1)+'px '+(cy-cy0).toFixed(1)+'px';core.style.opacity=fx.core.f.toFixed(3);core.classList.toggle('gone',fx.core.f<.05);hubXY.core=[cx,cy];stage.style.setProperty('--cdx',(cx-cx0).toFixed(1)+'px');stage.style.setProperty('--cdy',(cy-cy0).toFixed(1)+'px');
  // 노드는 자기 구심점(ox, oy) 둘레의 공 위에, 공마다 제 각도(yaw, pitch)로. 선은 구심점 가장자리(inner)에서 노드까지.
  const put=(el,line,p,radius,depthZ,[yaw,pitch],ox,oy,inner,phase)=>{
   const [x,y,z]=turn(p,yaw,pitch),s=FOCAL/(FOCAL-z),face=(z+1)/2,sx=x*radius*s,sy=y*radius*s*ky+Math.sin(now/1400+phase)*bob,d=Math.hypot(sx,sy)||1;
   el.style.transform='translate('+(ox+sx).toFixed(1)+'px,'+(oy+sy).toFixed(1)+'px) scale('+(.5+.5*face).toFixed(3)+')';
-  el.style.opacity=((.3+.7*face)*dim).toFixed(3);el.style.zIndex=z>depthZ?3:1;el.classList.toggle('back',z<-.35);
-  if(line){const o=d<inner?0:1;line.setAttribute('x1',ox+sx/d*inner*o);line.setAttribute('y1',oy+sy/d*inner*o);line.setAttribute('x2',ox+sx);line.setAttribute('y2',oy+sy);line.style.opacity=(o*(.08+.42*face)*dim).toFixed(3);}
+  el.style.opacity=((.3+.7*face)*dim*pd).toFixed(3);el.style.zIndex=z>depthZ?3:1;el.classList.toggle('back',z<-.35);el.classList.toggle('gone',pd<.05);   // 숨은 세부는 누를 수도, Tab 으로 갈 수도 없다
+  if(line){const o=d<inner?0:1;line.setAttribute('x1',ox+sx/d*inner*o);line.setAttribute('y1',oy+sy/d*inner*o);line.setAttribute('x2',ox+sx);line.setAttribute('y2',oy+sy);line.style.opacity=(o*(.08+.42*face)*dim*pd).toFixed(3);}
   return [ox+sx,oy+sy,face];
  };
  const items=stage.querySelectorAll('.orbit-item'),lines=stage.querySelectorAll('.graph-links:not(.friend-links):not(.kw-links):not(.todo-links) line'),n=items.length;
@@ -322,13 +374,15 @@ function placeGraph(now=performance.now()) {
  if(!Number.isFinite(vortex.spin))vortex.spin=0;
  if(!Number.isFinite(state.yaw)||!Number.isFinite(state.pitch)){console.warn('graph angle reset',state.yaw,state.pitch);state.yaw=null;
   const t=aimAt(runeDir(Math.max(0,[...items].findIndex(el=>el.classList.contains('front'))),n));state.yaw=state.yawTo=t[0];state.pitch=state.pitchTo=t[1];}
- const rv=[state.yaw+vortex.spin,state.pitch];
+ const rv=[state.yaw+vortex.spin,state.pitch];pd=fx.core.d;
  items.forEach((el,i)=>{const q=put(el,lines[i],runeDir(i,n),R,0,rv,ccx,ccy,core.offsetHeight*.5,i*1.9);el.style.filter='saturate('+(.25+.75*q[2]).toFixed(3)+')';
   anchor(lines[i],cx,cy,core.offsetHeight*.5);});
- nebula(stage,'.neb-rune',ccx,ccy,R*2.7,n,dim);
- placeTodos(put,cx0,cy0,R,ky,dim,now,wide);
- const hubEl=$('#friend-hub',stage);if(!hubEl)return true;
- const [mo,mc]=live('msg'),hx=cx0+(hub[0]+mo[0])*R,hy=cy0+hub[1]*R*ky+mo[1]*R+Math.sin(now/1700)*bob,gx=cx0+(hub[0]+mc[0])*R,gy=cy0+hub[1]*R*ky+mc[1]*R+Math.sin(now/1700)*bob;hubEl.style.transform='translate('+hx.toFixed(1)+'px,'+hy.toFixed(1)+'px)';hubEl.style.opacity=dim.toFixed(3);
+ placeTrails(stage,cx0,cy0,R,wide,dim);
+ nebula(stage,'.neb-rune',ccx,ccy,R*2.7*(.42+.58*fx.core.d),n,dim*fx.core.f);
+ pd=fx.todo.d;placeTodos(put,cx0,cy0,R,ky,dim,now,wide);
+ follow(stage,world,R);
+ const hubEl=$('#friend-hub',stage);if(!hubEl)return true;pd=fx.msg.d;
+ const hub=orbitAt('msg',wide),[mo,mc]=live('msg'),hx=cx0+(hub[0]+mo[0])*R,hy=cy0+(hub[1]+mo[1])*R+Math.sin(now/1700)*bob,gx=cx0+(hub[0]+mc[0])*R,gy=cy0+(hub[1]+mc[1])*R+Math.sin(now/1700)*bob;hubEl.style.transform='translate('+hx.toFixed(1)+'px,'+hy.toFixed(1)+'px)';hubEl.style.opacity=(dim*fx.msg.f).toFixed(3);hubEl.classList.toggle('gone',fx.msg.f<.05);hubXY.msg=[hx,hy];follow(stage,world,R);
  const fv=[fview.yaw,fview.pitch],at={},gat={},fr=stage.querySelectorAll('.friend-node:not(.todo-node):not(.member)'),fl=stage.querySelectorAll('.friend-links line'),m=fr.length;
  fr.forEach((el,j)=>{const q=put(el,fl[j],sphere(j,m,.8,1.2),RF,-.1,fv,gx,gy,hubEl.offsetHeight*.3,j*2.3+1);anchor(fl[j],hx,hy,hubEl.offsetHeight*.3);if(el.dataset.friend)at[el.dataset.friend]=q;if(el.dataset.group)gat[el.dataset.group]=[q,el];});
  // 그룹 소속 친구 — 그 그룹 노드 둘레의 작은 고리. 그룹 노드가 뒤로 가면 같이 흐려진다.
@@ -338,24 +392,30 @@ function placeGraph(now=performance.now()) {
  Object.entries(byGroup).forEach(([gid,els])=>{const g=gat[gid];if(!g)return;const [[gx,gy,gf],gel]=g;
   els.forEach((el,j)=>{const a=j*TAU/els.length+fview.yaw*.8-Math.PI/2,q=put(el,ml[mi++],[Math.cos(a),Math.sin(a)*.7,.3],RF*.68,-.1,[0,0],gx,gy,gel.offsetHeight*.3,j*1.7+3);
    el.style.opacity=(Number(el.style.opacity)*(.35+.65*gf)).toFixed(3);at[el.dataset.friend]=q;});});
- nebula(stage,'.neb-msg',gx,gy,RF*3.3,m+stage.querySelectorAll('.kw-node').length,dim);
+ nebula(stage,'.neb-msg',gx,gy,RF*3.3*(.42+.58*fx.msg.d),m+stage.querySelectorAll('.kw-node').length,dim*fx.msg.f);
  // 키워드 — 바깥 겹(1.3배). 선은 그 낱말을 쓴 친구 노드까지.
  const kw=stage.querySelectorAll('.kw-node'),kl=stage.querySelectorAll('.kw-links line'),pos=[];
  kw.forEach((el,j)=>{pos[j]=put(el,null,sphere(j,kw.length,.7,.4),RF*1.3,-.2,fv,gx,gy,0,j*1.3+.5);});
  let li=0;
  keywords((state.friends||[]).slice(0,FRIEND_MAX)).forEach((k,j)=>k.ids.forEach(id=>{const line=kl[li++],a=pos[j],b=at[id];if(!line||!a||!b)return;
-  line.setAttribute('x1',a[0]);line.setAttribute('y1',a[1]);line.setAttribute('x2',b[0]);line.setAttribute('y2',b[1]);line.style.opacity=((.06+.3*Math.min(a[2],b[2]))*dim).toFixed(3);}));
+  line.setAttribute('x1',a[0]);line.setAttribute('y1',a[1]);line.setAttribute('x2',b[0]);line.setAttribute('y2',b[1]);line.style.opacity=((.06+.3*Math.min(a[2],b[2]))*dim*pd).toFixed(3);}));
  return true;
 }
 function placeTodos(put,cx,cy,R,ky,dim,now,wide) {
  const stage=$('.core-stage',main),hubEl=$('#todo-hub',stage);if(!hubEl)return;
- const at=todoAt(wide),[to,tc]=live('todo'),bob=state.motion?0:3,hx=cx+(at[0]+to[0])*R,hy=cy+at[1]*R*ky+to[1]*R+Math.sin(now/1900+1)*bob,gx=cx+(at[0]+tc[0])*R,gy=cy+at[1]*R*ky+tc[1]*R+Math.sin(now/1900+1)*bob;
- hubEl.style.transform='translate('+hx.toFixed(1)+'px,'+hy.toFixed(1)+'px)';hubEl.style.opacity=dim.toFixed(3);
+ const at=orbitAt('todo',wide),[to,tc]=live('todo'),bob=state.motion?0:3,hx=cx+(at[0]+to[0])*R,hy=cy+(at[1]+to[1])*R+Math.sin(now/1900+1)*bob,gx=cx+(at[0]+tc[0])*R,gy=cy+(at[1]+tc[1])*R+Math.sin(now/1900+1)*bob;
+ hubEl.style.transform='translate('+hx.toFixed(1)+'px,'+hy.toFixed(1)+'px)';hubEl.style.opacity=(dim*fx.todo.f).toFixed(3);hubEl.classList.toggle('gone',fx.todo.f<.05);hubXY.todo=[hx,hy];
  const ns=stage.querySelectorAll('.todo-node'),ls=stage.querySelectorAll('.todo-links line'),m=ns.length;
  // 구심점을 둘러싼 납작한 고리 — 카드가 구심점을 가리지 않는다. 메신저 공과 같이 천천히 돈다.
  ns.forEach((el,j)=>{const a=j*TAU/m+fview.yaw*.5-Math.PI/2;put(el,ls[j],[Math.cos(a)*.85,Math.sin(a)*.55,.35],R*.85,-.1,[0,0],gx,gy,hubEl.offsetHeight*.35,j*1.7+2);
   anchor(ls[j],hx,hy,hubEl.offsetHeight*.35);});
- nebula(stage,'.neb-todo',gx,gy,R*2.2,m,dim);
+ nebula(stage,'.neb-todo',gx,gy,R*2.2*(.42+.58*fx.todo.d),m,dim*fx.todo.f);
+}
+// 들어간 코어를 화면 가운데에 — 세부 겹(약 1.4R)이 창에 드는 배율로. 사람이 옮기거나 확대하면 따라가지 않는다([처음 자리]가 되돌린다).
+function follow(stage,world,R) {
+ const p=state.focus&&hubXY[state.focus];if(!p||viewMoved)return;
+ const sw=stage.clientWidth,sh=stage.clientHeight,z=Math.min(3,Math.max(homeView().zoom*1.4,Math.min(sw,sh)*.46/(R*({core:1.45,msg:.95,todo:1.05}[state.focus]))));   // 세부 겹의 크기 — 룬 공 R, 친구·키워드 1.3×0.62R, 할 일 0.85R
+ viewTo.zoom=z;viewTo.x=sw/2-p[0]*z;viewTo.y=sh/2-p[1]*z;
 }
 // 한 루프가 다 움직인다: 고른 룬 쪽으로 감속 회전, 메신저 공 관성·느린 회전, 화면 옮기기 관성·부드러운 확대, 노드 떠다니기.
 // 효과를 끄면(Windows 애니메이션 끄기) 바로 그 자리, 떠다니기·느린 회전 없음. 창이 숨으면 브라우저가 프레임을 멈춘다.
@@ -370,9 +430,16 @@ function animateGraph() {
    fview.yaw+=(fview.vy+(calm?0:DRIFT))*dt;fview.pitch=Math.max(-1.3,Math.min(1.3,fview.pitch+fview.vp*dt));fview.vy*=fade;fview.vp*=fade;}
   if(!calm){viewTo.x+=pan.vx*dt;viewTo.y+=pan.vy*dt;}
   const fp=calm?0:Math.exp(-dt/180);pan.vx*=fp;pan.vy*=fp;if(Math.hypot(pan.vx,pan.vy)<.005)pan.vx=pan.vy=0;
-  const kv=ease(90);view.x=near(view.x,viewTo.x,kv,.1);view.y=near(view.y,viewTo.y,kv,.1);view.zoom=near(view.zoom,viewTo.zoom,kv,.001);
+  fxStep(dt,calm);
+  if(warp.from&&!calm){   // 워프 — 화면 가운데가 보는 세계 좌표를 곧게, 배율은 곱으로 (줌인·줌아웃이 한 번에 빨려 들어가듯)
+   const st=$('.core-stage',main),sw=st?.clientWidth||0,sh=st?.clientHeight||0,p=Math.min(1,(now-warp.t0)/warp.dur),e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2,f=warp.from;
+   const c0=[(sw/2-f.x)/f.zoom,(sh/2-f.y)/f.zoom],c1=[(sw/2-viewTo.x)/viewTo.zoom,(sh/2-viewTo.y)/viewTo.zoom],z=f.zoom*Math.pow(viewTo.zoom/f.zoom,e);
+   view.zoom=z;view.x=sw/2-(c0[0]+(c1[0]-c0[0])*e)*z;view.y=sh/2-(c0[1]+(c1[1]-c0[1])*e)*z;if(p>=1)warp.from=null;}
+  else{const kv=ease(90);view.x=near(view.x,viewTo.x,kv,.1);view.y=near(view.y,viewTo.y,kv,.1);view.zoom=near(view.zoom,viewTo.zoom,kv,.001);}
+  if(state.focus==='core'&&!calm&&!vortex.on){state.yaw+=dt*RUNE_DRIFT;state.yawTo+=dt*RUNE_DRIFT;}   // 룬이 코어 둘레를 돈다
   if(!calm){
    hubStep(dt);
+   if(!vortex.on&&!vortex.pull&&!state.focus)galaxy.a+=dt*ORBIT;   // 공전 — 파일을 끄는 동안·코어에 들어가 있는 동안은 멈춘다
    if(vortex.on){vortex.pull=Math.min(1,vortex.pull+dt/450);vortex.spin+=dt/1000*(1.2+5*vortex.pull);}
    else if(vortex.gone){vortex.gone=Math.min(1,vortex.gone+dt/320);vortex.spin+=dt/1000*7;}
    else{vortex.pull=Math.max(0,vortex.pull-dt/300);if(!vortex.pull)vortex.spin=0;}
@@ -436,13 +503,15 @@ function bindOrbit() {
 // 처음 자리 = 그래프 전체가 창 높이에 들어오는 배율, 가로 가운데 (마스터 2026-11-19: 세로 스크롤 없이). 1 보다 키우지는 않는다.
 function homeView() {
  const stage=$('.core-stage',main),world=stage&&$('.graph-world',stage);if(!world)return {x:0,y:0,zoom:1};
+ if(galaxyBox.hw){const sw=stage.clientWidth,sh=stage.clientHeight,z=Math.max(.35,Math.min(1.6,Math.min(sw/(2*galaxyBox.hw),sh/(2*galaxyBox.hh))*.94));
+  return {x:sw/2-galaxyBox.cx*z,y:sh/2-galaxyBox.cy*z,zoom:z};}   // 은하 상자를 창 가운데에 꽉 차게 — 코어가 가운데에 몰리지 않는다
  const z=Math.max(.35,Math.min(1,stage.clientHeight/Math.max(1,world.offsetHeight)));
  return {x:stage.clientWidth*(1-z)/2,y:Math.max(0,(stage.clientHeight-world.offsetHeight*z)/2),zoom:z};
 }
 let viewMoved=false;   // 사람이 옮기거나 확대했나 — 안 했으면 창 크기가 바뀔 때 다시 맞춘다
-function fitGraph() {if(viewMoved)return;const h=homeView();Object.assign(view,h);Object.assign(viewTo,h);placeGraph();}
+function fitGraph() {if(viewMoved||state.focus)return;const h=homeView();Object.assign(view,h);Object.assign(viewTo,h);placeGraph();}
 // [처음 자리]·빈 곳 두 번 클릭 — 화면과 옮긴 구심점을 함께 처음으로 (codex1 회신 1 #4)
-function graphReset() {for(const k in slide)delete slide[k];delete graphPos[graphWide?'w':'n'];savePos();graphHome();placeGraph();}   // 미끄러지던 관성도 멈춘다 (codex1 회신 3)
+function graphReset() {for(const k in slide)delete slide[k];delete graphPos[graphWide?'w':'n'];savePos();if(state.focus)return warpTo(null);graphHome();placeGraph();}   // 미끄러지던 관성도 멈춘다 (codex1 회신 3)
 function graphHome() {viewMoved=false;Object.assign(viewTo,homeView());pan.vx=pan.vy=0;animateGraph();}
 function turnTo(id) {
  const ids=enabledIds(),[yaw,pitch]=aimAt(runeDir(ids.indexOf(id),ids.length));
@@ -468,7 +537,7 @@ function coreView() {
  if(!ids.length)return emptyRunes();
  if(!ids.includes(state.task)){state.task=ids[0];if(taskRunes[state.task].locked)state.dryRun=true;}
  const r=taskRunes[state.task];
- return '<section class="scene nexus-scene"><h1 class="sr-only">메인</h1>'+coreStage(ids,'<div class="nexus" id="dropzone" role="button" tabindex="0" aria-label="VaderAI에 파일 놓기 또는 파일 선택" aria-disabled="'+state.busy+'"><div class="nexus-field" aria-hidden="true"></div><div class="nexus-agent" data-agent-mount></div><span class="nexus-hint">'+icon('up')+'<span>'+(state.busy?'시작하는 중':'파일 선택')+'</span></span></div>')+catalogView()+failuresView()+historyView()+mainAskDock()+'</section>';
+ return '<section class="scene nexus-scene"><h1 class="sr-only">메인</h1>'+coreStage(ids,'<div class="nexus" id="dropzone" role="button" tabindex="0" aria-label="VaderAI에 파일 놓기 또는 파일 선택" aria-disabled="'+state.busy+'"><div class="nexus-field" aria-hidden="true"></div><div class="nexus-agent" data-agent-mount></div><span class="nexus-hint">'+(state.busy?icon('up')+'<span>시작하는 중</span>':'<span class="hint-galaxy">룬</span><span class="hint-focus">'+icon('arrow')+'은하로</span>')+'</span></div>')+catalogView()+failuresView()+historyView()+'</section>';
 }
 function runesView() {
  if(!state.task)return emptyRunes();
@@ -597,7 +666,8 @@ async function submitRun(paths, selected) {
 function bindDrop() {
  const zone=$('#dropzone'),stage=$('.core-stage',main)||zone;let depth=0;
  const choose=async()=>{if(state.busy)return;const selected=intent();try{await start(await api('pick'),selected);}catch(e){toast(e.message);}};
- zone.onclick=choose;zone.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose();}};
+ const enter=()=>warpTo(state.focus==='core'?null:'core');   // 파일 선택은 룬 코어 안의 [파일 선택] 알약에서 — 끌어 놓기는 어디서나
+ zone.onclick=enter;zone.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();enter();}};
  vortex.on=false;vortex.gone=0;
  const swirl=on=>{vortex.on=on&&!state.busy;stage.classList.toggle('dragging',vortex.on);zone.classList.toggle('dragging',vortex.on);animateGraph();};
  stage.ondragenter=e=>{e.preventDefault();if(!diagUi.drag){diagUi.drag=1;diagUi('drag_enter','core');}if(!depth++)swirl(true);};
@@ -1013,13 +1083,53 @@ function todoCard(c) {
  return '<li class="todo-card'+(c.state==='done'?' done':'')+'"'+(c.state==='open'?' data-card="'+c.id+'"':'')+'>'
   +(c.state==='open'?'<span class="todo-grip" aria-hidden="true">'+icon('grip')+'</span>':'')
   +'<button id="todo-check-'+c.id+'" type="button" class="todo-check" role="checkbox" aria-checked="'+(c.state==='done')+'" aria-label="'+esc(c.title+' · '+T(c.state==='done'?'완료 취소':'완료'))+'" data-raw title="완료 전환 · Alt+↑/↓로 순서 이동" data-action="todoDone" data-id="'+c.id+'"><span>'+(c.state==='done'?icon('confirm'):'')+'</span></button>'
-  +'<div class="todo-copy"><button type="button" class="todo-open" data-action="noteOpen" data-id="'+c.id+'" aria-expanded="'+(state.note?.card===c.id)+'" aria-controls="todoNote" title="세부 내용 (카드를 눌러도 열려요)">'+raw(c.title)+'</button>'+(who?'<small>'+who+'</small>':'')+'</div><small class="todo-meta">'+meta+'</small>'+todoRuneChip(c)+shareBtn
+  +'<div class="todo-copy">'+todoTitle(c)+(who?'<small>'+who+'</small>':'')+'</div><small class="todo-meta">'+meta+'</small>'+todoRuneChip(c)+shareBtn
   +'<details class="todo-menu"><summary id="todo-more-'+c.id+'" aria-label="'+esc(T('{0} 더보기',c.title))+'" data-raw>'+todoMoreIcon()+'</summary><div class="todo-menu-items">'
+  +'<button type="button" data-action="noteOpen" data-id="'+c.id+'" aria-expanded="'+(state.note?.card===c.id)+'" aria-controls="todoNote">세부 내용</button>'
   +(c.state==='open'&&!c.owner?'<button type="button" data-action="todoSnooze" data-id="'+c.id+'">미루기</button>':'')
   +'<button type="button" data-action="todoRunePick" data-id="'+c.id+'">'+T(state.todoRunes?.[c.id]?'룬 바꾸기':'룬 연결')+'</button>'
   +'<button type="button" data-action="todoDelete" data-id="'+c.id+'">'+(c.owner?'내 목록에서 빼기':'지우기')+'</button></div></details>'
   +(state.note?.card===c.id?postitView(state.note):'')+'</li>';
 }
+// 제목 — 내 열린 카드는 누르면 그 자리에서 고친다 (마스터 2026-12-07). 공유한·받은·끝낸 카드는 누르면 세부 내용.
+// 고치는 중인 글은 state 에 — 폴링이 다시 그려도 입력칸·글이 남고, render 가 같은 id 로 포커스를 돌려준다.
+const todoEditable=c=>c.state==='open'&&!c.owner&&!(c.shared_with||[]).length&&!c.share_room;
+const todoEditGone=e=>{const c=(state.todos||[]).find(x=>x.id===e.id);return !c||!todoEditable(c);};   // 화면 카드엔 share_id 가 없다 (codex1 회신 1 #2)
+function todoTitle(c) {
+ if(state.todoEdit?.id===c.id&&todoEditable(c))return '<input id="todoEditInput" class="todo-title-input" maxlength="200"'+(state.todoEdit.saving?' readonly':'')+' autocomplete="off" aria-label="'+esc(T('할 일 제목 고치기'))+'" value="'+esc(state.todoEdit.value)+'" data-raw>';
+ return todoEditable(c)
+  ?'<button type="button" class="todo-open" data-action="todoEdit" data-id="'+c.id+'" title="눌러서 제목 고치기">'+raw(c.title)+'</button>'
+  :'<button type="button" class="todo-open" data-action="noteOpen" data-id="'+c.id+'" aria-expanded="'+(state.note?.card===c.id)+'" aria-controls="todoNote" title="세부 내용 (카드를 눌러도 열려요)">'+raw(c.title)+'</button>';
+}
+// 다른 카드로 옮기면 고치던 카드를 먼저 저장하고, 성공했을 때만 새 카드를 연다 — 실패하면 고치던 글이 그대로 남는다 (codex1 회신 2)
+async function todoEdit(a) {
+ const id=a.dataset.id,p=state.todoEdit;
+ if(p){if(p.id===id)return;await todoEditEnd(true,p);if(state.todoEdit)return;}
+ const c=(state.todos||[]).find(x=>x.id===id);if(!c||!todoEditable(c))return;
+ state.todoEdit={id:c.id,value:c.title,rev:c.rev,was:c.title};render();
+ const i=$('#todoEditInput');if(i){i.focus();i.select();}
+}
+// e = 끝낼 그 편집. 저장하는 동안 입력칸을 잠그고(보낸 글과 화면 글이 같다), 같은 편집의 두 번째 호출은 같은 저장을 기다린다.
+// 응답이 늦게 와도 그 사이 바뀐 다른 편집은 건드리지 않는다 (codex1 회신 1 #1·2)
+function todoEditEnd(save,e=state.todoEdit) {
+ if(!e)return;
+ if(todoEditGone(e)){if(state.todoEdit===e)state.todoEdit=null;render();return;}   // 저장 중이어도 기다리지 않는다 — 늦은 응답은 mine() 이 아니라 B 를 건드리지 않는다 (codex1 회신 5)
+ if(e.saving)return e.saving;   // 지워졌거나 공유·끝냄이 된 카드 — 저장하지 않고 버린다. 늦게 온 focusout 도 여기서 멈춘다 (codex1 회신 3·4)
+ const t=e.value.trim(),mine=()=>state.todoEdit===e,input=()=>mine()?$('#todoEditInput'):null;
+ const close=()=>{if(!mine())return render();state.todoEdit=null;render();$('.todo-open[data-id="'+e.id+'"]')?.focus();};
+ if(!save||!t||t===e.was){e.saving=Promise.resolve();close();return e.saving;}
+ if(input())input().readOnly=true;
+ return e.saving=(async()=>{
+  const before=state.todos;
+  try{const got=await api('todo_rename',{card_id:e.id,title:t,rev:e.rev});if(!mine())return;   // 버린 편집의 늦은 응답은 목록에 넣지 않는다 (codex1 회신 6)
+  if(state.todos===before){state.todos=got;loadTodos.last=JSON.stringify(state.todos)+ymd(new Date());todoBadge();}else loadTodos();   // 그 사이 목록이 바뀌었으면 옛 응답으로 덮지 말고 다시 읽는다 (회신 7)
+  close();}
+  catch(err){e.saving=null;if(!todoEditGone(e))toast(err.message);const i=input();if(i){i.readOnly=false;i.focus();}}   // 못 고쳤으면 고치던 글을 그대로 두고 다시
+ })();
+}
+document.addEventListener('keydown',e=>{if(e.target.id!=='todoEditInput')return;
+ if(e.key==='Enter'&&!e.isComposing){e.preventDefault();todoEditEnd(true);}else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();todoEditEnd(false);}},true);
+document.addEventListener('focusout',e=>{const ed=state.todoEdit;if(e.target.id==='todoEditInput'&&ed&&!ed.saving)setTimeout(()=>{if(state.todoEdit!==ed||document.activeElement?.id!=='todoEditInput')todoEditEnd(true,ed);},0);});
 // 카드 ↔ 룬 (2026-11-27) — 사람이 고른 설치된 룬 하나를 연다. 이 PC 에만(폰·공유·AI 로 안 간다). 연 뒤 실행은 룬 화면에서 사람이.
 // 룬이 지워졌으면 이름이 같은 다른 룬을 열지 않고 '룬 없음 · 연결 풀기' (codex1 next3 ③).
 function todoRuneChip(c) {
@@ -1108,14 +1218,14 @@ async function noteLoad(card,node,focus,how='open') {
 // 접기 — 높이를 줄인 뒤에 지운다. 움직임 끄기면 바로.
 async function noteFold() {
  await noteSave();const id=state.note?.card,fold=$('#todoNote');
- const done=()=>{if(state.note?.card!==id)return;state.note=null;render();$('[data-action="noteOpen"][data-id="'+id+'"]')?.focus();};
+ const done=()=>{if(state.note?.card!==id)return;state.note=null;render();$('.todo-open[data-id="'+id+'"]')?.focus();};
  if(!fold||state.motion)return done();
  fold.classList.remove('open');fold.addEventListener('transitionend',done,{once:true});setTimeout(done,450);
 }
 // 카드 아무 곳이나 눌러도 펼친다 — 버튼·메뉴·입력칸·펼친 포스트잇 안, 끌기 뒤의 눌림은 빼고.
 document.addEventListener('click',e=>{
  const li=e.target.closest?.('.todo-card');if(!li||dragMoved||e.target.closest('button,summary,a,input,textarea,label,.todo-menu,.postit-fold'))return;
- const b=$('.todo-open',li);if(b)b.click();
+ const b=$('[data-action="noteOpen"]',li);if(b)b.click();
 });
 let noteTimer=0;
 async function noteSave() {
@@ -1650,7 +1760,7 @@ const actions={core:()=>navigate('core'),trySamples:()=>start(taskRunes[state.ta
  todoAsk,todoSuggest,
  todoFoundAll:a=>{const x=archState();Object.assign(x,{start:a.dataset.start,end:a.dataset.end,q:a.dataset.q,imported:false,data:null,error:''});state.todoTab='archive';loadArchive();window.scrollTo(0,0);},   // 새 요청 번호로 바로 — 늦게 온 옛 답은 버린다 (비서 회신 2 P1)
  todoPrivacy:()=>modal(heading('저장·전송 안내')+'<p class="dialog-copy">할 일은 이 PC 에 저장해요. 내용은 암호화하고 날짜·알림 시각은 그대로 저장해요.</p><p class="dialog-copy">연결한 폰에는 할 일을 보내요. 끝낸 기록은 AI에 보내지 않고 이 PC 에서 찾아 보여 줘요. AI 제안은 버튼을 눌러야 하나씩 바뀌어요.</p><p class="dialog-copy">'+todoSendNote(state.todoAiTarget||T('연결된 AI'))+'</p>'),
- phoneOpen:()=>{phoneOpen.count=null;return phoneOpen();},todoDone:a=>todoSet('todo_done',{card_id:a.dataset.id,undo:a.getAttribute('aria-checked')==='true'}),resign:openResign,pushCatalog,
+ phoneOpen:()=>{phoneOpen.count=null;return phoneOpen();},todoDone:a=>todoSet('todo_done',{card_id:a.dataset.id,undo:a.getAttribute('aria-checked')==='true'}),todoEdit,openChat,pickFile:async()=>{if(state.busy)return;const selected=intent();try{await start(await api('pick'),selected);}catch(e){toast(e.message);}},resign:openResign,pushCatalog,
  approveFromResult:()=>{state.returnTo=state.job.id;state.task=state.job.rune_id;navigate('runes');openSeal();},
  seal:openSeal,uninstall:openUninstall,toggleRune,confirmUninstall,assignments:openAssignments,marketInstall,marketConfirm,marketPick:a=>{state.marketPick=a.dataset.id;render();},marketShare:a=>openShare(a.dataset.id),marketRefresh:()=>loadListing(true),
  mapping:openMapping,mappingCorrect,deptDelete,bulkApply,bulkDelete,learnedSave,learnedReset,
@@ -1662,6 +1772,7 @@ document.addEventListener('click',async e=>{
   const a=e.target.closest('[data-action]');if(a){if(a.disabled)return;a.disabled=true;try{await actions[a.dataset.action]?.(a);}finally{a.disabled=false;}return;}
   const pr=e.target.closest('[data-project]');if(pr){state.project=pr.dataset.project;render();return;}
   const ring=e.target.closest('[data-ring]');if(ring){ringTo(ring.dataset.ring);return;}
+  const hub=e.target.closest('.core-stage #friend-hub,.core-stage #todo-hub');if(hub){const k=hub.id==='friend-hub'?'msg':'todo';warpTo(state.focus===k?null:k);return;}
   const friend=e.target.closest('[data-friend]');if(friend){window.VaderMessenger?.show(friend.dataset.friend||null);return;}
   const td=e.target.closest('[data-todo]');if(td){navigate('todo');return;}
   const t=e.target.closest('[data-task]');if(t){state.task=t.dataset.task;if(taskRunes[state.task].locked)state.dryRun=true;render();return;}
@@ -1671,11 +1782,12 @@ document.addEventListener('click',async e=>{
  }catch(err){toast(err.message);}
 });
 addEventListener('resize',()=>{if(state.page==='core'){placeGraph();fitGraph();}});
-document.addEventListener('submit',e=>{if(e.target.id==='mainAsk'){e.preventDefault();mainAsk();}else if(e.target.id==='todoAdd'){e.preventDefault();todoAdd();}
+document.addEventListener('submit',e=>{if(e.target.id==='todoAdd'){e.preventDefault();todoAdd();}
  else if(e.target.id==='noteAdd'){e.preventDefault();const v=$('#noteItem').value.trim(),n=state.note;if(!v||!n)return;
   noteSave().then(()=>api('todo_note_add',{card_id:n.card,node:n.node,title:v})).then(got=>{state.note=got;render();$('#noteItem')?.focus();}).catch(err=>toast(err.message));}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.page==='core'&&state.focus&&!e.target.closest?.('input,textarea,dialog,.chat-box,[role=dialog]')&&!document.querySelector('dialog[open]')){e.preventDefault();warpTo(null);}});
 document.addEventListener('keydown',e=>{if(!e.target.closest?.('.orbit')||!['ArrowLeft','ArrowRight'].includes(e.key))return;e.preventDefault();spinRing(e.key==='ArrowLeft'?-1:1);});
-document.addEventListener('input',e=>{if(e.target.classList.contains('cell'))onLearnedInput(e.target);else if(e.target.id==='mainAskInput')state.askDraft=e.target.value;});
+document.addEventListener('input',e=>{if(e.target.classList.contains('cell'))onLearnedInput(e.target);else if(e.target.id==='todoEditInput'&&state.todoEdit)state.todoEdit.value=e.target.value;});
 ['input','change'].forEach(t=>document.addEventListener(t,e=>{const x=e.target;if(!x.classList.contains('edit-cell'))return;
  editDraft.rows[Number(x.dataset.i)][x.dataset.k]=x.value;const s=$('#editSum');if(s&&state.job?.request){const [text,ok]=editSum(state.job.request.context);s.textContent=text;s.className='edit-sum '+(ok?'ok':'off');}}));
 document.addEventListener('click',e=>{const h=e.target.closest('[data-sort]');if(!h)return;

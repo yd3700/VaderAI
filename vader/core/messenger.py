@@ -424,6 +424,14 @@ def friends() -> list[dict]:
          "verified": False, "changed": False, "last": None} for b in data.get("blocked", [])]
 
 
+def friend_handles() -> list[str] | None:
+    """수락한 친구의 @아이디 — 서버에 묻지 않고 이 PC 에 붙잡아 둔 것만. 메신저가 바쁘면 None (비서가 기다리지 않게)."""
+    with _one(wait=False) as con:
+        if con is None:
+            return None
+        return [r["handle"] or "?" for r in con.execute("SELECT handle FROM peers WHERE state='accepted' ORDER BY handle")]
+
+
 def _remember(con, listed: list[dict]) -> None:
     seen = set()
     with _tx(con):

@@ -199,3 +199,28 @@ def test_rune_opens_are_counted_on_this_pc_and_shown_as_numbers_in_the_archive(i
     todo.done(later["id"], undo=True)
     assert todo_archive.archive(day, day)["stats"]["rune_done"] == 1
     assert "rune-test-k3" not in repr(todo._db().execute("SELECT * FROM rune_daily").fetchall())
+
+
+def test_rename_changes_only_my_unshared_card(tmp_path, monkeypatch):
+    """제목 고치기 (2026-12-07) — 내 카드만, 판 번호가 맞을 때만. 받은 카드·공유한 카드는 거절."""
+    c = todo.add("보고서 쓰기")
+    got = todo.rename(c["id"], "  보고서 고쳐 쓰기  ", c["rev"])
+    assert [x["title"] for x in got if x["id"] == c["id"]] == ["보고서 고쳐 쓰기"]
+    with pytest.raises(todo.TodoError):
+        todo.rename(c["id"], "옛 판으로", c["rev"])          # 그 사이 바뀌었다
+    with pytest.raises(todo.TodoError):
+        todo.rename(c["id"], "  ")
+    con = todo._db()
+    d = todo.add("끝낸 일")
+    d = next(x for x in todo.done(d["id"]) if x["id"] == d["id"])
+    with pytest.raises(todo.TodoError, match="끝낸"):
+        todo.rename(d["id"], "새 제목", d["rev"])
+    assert [(x["title"], x["rev"]) for x in todo.cards() if x["id"] == d["id"]] == [("끝낸 일", d["rev"])]
+    con.execute("UPDATE cards SET share_id='s1', shared_with='[\"a\"]' WHERE id=?", (c["id"],))
+    with pytest.raises(todo.TodoError, match="공유를 취소"):
+        todo.rename(c["id"], "새 제목")
+    shown = next(x for x in todo.cards() if x["id"] == c["id"])
+    assert shown["shared_with"] == ["a"]          # 화면은 이 값으로 공유 카드의 제목 편집을 막는다 (app.js todoEditable)
+    con.execute("UPDATE cards SET share_id='s2', shared_with=NULL, owner='friend' WHERE id=?", (c["id"],))
+    with pytest.raises(todo.TodoError, match="공유받은"):
+        todo.rename(c["id"], "새 제목")

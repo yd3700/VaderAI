@@ -3,7 +3,7 @@
 (()=>{
 const box=$('#chat'),stream=$('#chatStream'),input=$('#chatInput'),send=$('#chatSend'),toggle=$('#chatToggle'),line=$('#chatState'),gate=$('#chatGate'),forget=$('#chatForget');
 const docked=matchMedia('(min-width:1180px)');
-const ASK=['처음 쓰는 룬은 어떻게 시작해요?','승인은 언제 해야 해요?','광장에서 받은 룬은 어떻게 써요?'];
+const ASK=['오늘 부산 날씨 어때?','오늘 할 일 뭐야?','처음 쓰는 룬은 어떻게 시작해요?'];
 let loaded=false,loading=false,waiting=false,deleting=false,armed=null,retry=null,queued=null;   // queued: 메인 칸에서 온 첫 질문 — 이력을 다 그린 뒤 보낸다
 $('#chatClose').innerHTML=icon('close');send.insertAdjacentHTML('afterbegin',icon('send'));
 
@@ -11,9 +11,9 @@ const store=v=>{try{localStorage.setItem('vader.chat',v?'open':'');}catch(e){}};
 function open(show,focus=true){
  if(show)window.VaderMessenger?.close();   // 오른쪽 서랍은 하나만
  box.hidden=!show;document.body.classList.toggle('chat-open',show);toggle?.setAttribute('aria-expanded',String(show));store(show);
- if(show){sync();if(!loaded)load();if(focus&&!input.disabled)input.focus();}else if(focus)(toggle||$('#mainAskInput'))?.focus();
+ if(show){sync();if(!loaded)load();if(focus&&!input.disabled)input.focus();}else if(focus)(toggle||$('#mainFace'))?.focus();
 }
-function status(text,bad=false){line.textContent=text||'화면 사용법을 물어보세요';line.classList.toggle('bad',bad);}
+function status(text,bad=false){line.textContent=text||'무엇이든 물어보세요';line.classList.toggle('bad',bad);}
 const nearEnd=()=>stream.scrollHeight-stream.scrollTop-stream.clientHeight<48;
 function bubble(role,text,cls=''){
  const m=document.createElement('div');m.className='msg '+role+(cls?' '+cls:'');
@@ -25,7 +25,7 @@ function bubble(role,text,cls=''){
 }
 function intro(){
  const d=document.createElement('div');d.className='chat-intro';
- d.innerHTML='<p>화면 사용법과 설치된 룬을 안내해요. 실행 기록이나 업무 파일은 이 대화에서 보지 못해요.</p>';
+ d.innerHTML='<p>무엇이든 물어보세요. 날씨·뉴스는 웹에서 찾고, 친구·할 일은 개수부터 알려 드려요. 실행 기록이나 업무 파일은 보지 못해요.</p>';
  ASK.forEach(q=>{const b=document.createElement('button');b.type='button';b.className='chat-ask';b.textContent=q;b.onclick=()=>say(q);d.append(b);});
  stream.append(d);
 }
@@ -98,11 +98,11 @@ $('#chatForm').onsubmit=e=>{e.preventDefault();say(input.value);};
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();say(input.value);}});
 // 좁은 창에서는 업무 화면 위에 겹친다 — Escape 나 서랍 밖으로 포커스가 나가면 닫아 가려진 곳에 포커스가 숨지 않게 (codex1)
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!box.hidden&&!docked.matches&&!$('#settingsDialog').open){e.preventDefault();open(false,box.contains(document.activeElement));}});
-box.addEventListener('focusout',e=>{const to=e.relatedTarget;if(!docked.matches&&to&&!box.contains(to)&&to!==toggle&&to.id!=='mainAskInput')open(false,false);});
+box.addEventListener('focusout',e=>{const to=e.relatedTarget;if(!docked.matches&&to&&!box.contains(to)&&to!==toggle&&to.id!=='mainFace')open(false,false);});
 // 넓은 창에서 열어 두고 닫았으면 다시 열어 둔다 — 코어 다리가 붙은 뒤에
 const restore=()=>{try{if(docked.matches&&localStorage.getItem('vader.chat')==='open')open(true,false);}catch(e){}};
 VaderI18n.ready.then(restore);
-window.VaderChat={sync,refresh,close:()=>{if(!box.hidden)open(false,false);},
+window.VaderChat={sync,refresh,close:()=>{if(!box.hidden)open(false,false);},open:()=>open(true),
  // 받지 못하면 false·'draft' — 메인 칸 초안을 그대로 둔다. 큐는 첫 로드 동안의 질문 하나뿐
  ask:t=>{if(waiting||deleting||state.aiReady===false)return false;
   open(true,false);   // 이력이 안 불렸으면 open 이 (다시) 부른다

@@ -254,3 +254,16 @@ def test_a_late_claude_answer_after_locking_does_not_refill_usage_and_odd_usage_
     with pytest.raises(OcrProviderUnavailable, match="사용 한도"):
         console.ConsoleProvider("claude").chat([{"role": "user", "content": "안녕"}])
 
+
+
+def test_desktop_assistant_chat_opens_web_search_only(monkeypatch):
+    """비서 대화만 웹 검색을 연다 (마스터 2026-12-07). 명령·파일 도구는 그대로 막고, 기본(할 일 정리 등)은 검색도 닫힌다."""
+    fake = Fake([json.dumps({"is_error": False, "result": "부산은 흐려요."}), "부산은 흐려요."])
+    monkeypatch.setattr(console.subprocess, "Popen", fake)
+    assert console.ConsoleProvider("claude").chat([{"role": "user", "content": "부산 날씨"}], search=True) == "부산은 흐려요."
+    args = fake.calls[0]["args"]
+    assert args[args.index("--tools") + 1] == "WebSearch" and args[args.index("--allowedTools") + 1] == "WebSearch"
+    assert "--restricted" in args and "Read" not in args and "WebFetch" not in args
+    assert console.ConsoleProvider("codex").chat([{"role": "user", "content": "부산 날씨"}], search=True) == "부산은 흐려요."
+    args = fake.calls[1]["args"]
+    assert 'web_search="live"' in args and "features.shell_tool=false" in args and "read-only" in args

@@ -41,11 +41,11 @@ body.msg-open .rail a.active{color:var(--muted);background:none}   /* 메신저�
 
 /* 메인 3D 그래프 — 룬·친구가 공 모양으로 원을 둘러싼다. 자리·크기·깊이는 app.js placeGraph 가 정한다.
    좁은 창에서는 공이 창 폭에 맞게 줄어들고, 원은 폭의 42% 까지만. */
-.core-stage{--core-size:clamp(112px,min(calc(100dvh - 560px),calc((100vw - 64px)*.36)),300px);--pad:calc(var(--core-size)*.55 + 64px);--cy:calc(var(--pad) + var(--core-size)/2);padding:0;overflow:hidden;touch-action:none}
+.core-stage{--core-size:clamp(112px,min(calc(100dvh - 560px),calc((100vw - 64px)*.36)),300px);--pad:calc(var(--core-size)*1.35 + 64px);--cy:calc(var(--pad) + var(--core-size)/2);padding:0;overflow:hidden;touch-action:none}
 /* 그래프 세계 — 화면 옮기기·확대는 이 한 겹에 transform 으로 (app.js view). 좁은 창은 위에 메신저 구심점이 오므로 위 여백을 더 */
-.graph-world{position:relative;isolation:isolate;padding:var(--pad) 0 calc(var(--core-size)*.55 + 84px);transform-origin:0 0;filter:brightness(1.2)}   /* 마스터 2026-11-11: 그래프 객체 20% 밝게 */
+.graph-world{position:relative;isolation:isolate;padding:var(--pad) 0 calc(var(--core-size)*1.35 + 84px);transform-origin:0 0;filter:brightness(1.2)}   /* 마스터 2026-11-11: 그래프 객체 20% 밝게 */
 .core-stage.has-hub{--core-size:clamp(112px,min(calc(100dvh - 560px),calc((100vw - 64px)*.36)),230px)}
-@media(max-width:583px){.core-stage.has-hub{--pad:calc(var(--core-size)*1.25 + 130px)}}
+@media(max-width:583px){.core-stage{--pad:calc(var(--core-size)*2.3 + 90px)}.core-stage .graph-world{padding-bottom:calc(var(--core-size)*2.3 + 110px)}}   /* 좁은 창은 세로 고리 */
 .core-stage.panning,.core-stage.panning *{cursor:move}
 .orbit:after{display:none}
 .graph-links line{stroke-dasharray:none;stroke-width:.8}
@@ -53,6 +53,9 @@ body.msg-open .rail a.active{color:var(--muted);background:none}   /* 메신저�
 .orbit-item{width:120px;margin:-30px 0 0 -60px;gap:7px;padding:6px 4px;font-size:12px;transform-origin:50% 30px}
 .orbit-item .rune-sigil{width:46px;height:46px}
 .orbit-item.front .rune-sigil{transform:scale(1.2)}
+.orbit-item.front .rune-sigil{animation:rune-blink 3s ease-in-out infinite}   /* 고른 룬은 3초마다 밝게 빛났다 원래대로 (마스터 2026-12-07) */
+@keyframes rune-blink{0%,100%{filter:drop-shadow(0 12px 16px rgba(var(--rune-rgb),.32))}50%{scale:1.4;filter:drop-shadow(0 0 18px rgba(var(--rune-rgb),.85)) brightness(1.5)}}   /* 원래 색·밝기에서 더 밝고 1.4배 커졌다 돌아올 뿐, 어두워지지 않는다. scale 은 시길 자신의 확대(transform)에 곱해진다 — 위치는 JS 가 부모 버튼에 준다 */
+@media(prefers-reduced-motion:reduce){.orbit-item.front .rune-sigil{animation:none}}
 .orbit-item.back>span:last-child{opacity:0;transition:opacity .2s}
 .orbit-item.back:hover>span:last-child,.orbit-item.back:focus-visible>span:last-child{opacity:1}
 .friend-node{width:88px;margin:-18px 0 0 -44px;transform-origin:50% 18px}
@@ -233,7 +236,6 @@ header{height:44px}
  .todo-grip{display:none}
  #todoAdd{flex-wrap:wrap}#todoAdd #todoTitle{flex:1 0 100%}.todo-ask{flex:1}.todo-q{max-width:100%}
 }
-@media(max-width:583px){.core-stage.has-todo .graph-world{padding-bottom:calc(var(--core-size)*1.9 + 170px)}}
 
 /* 전체화면 — 그래프 무대는 창 폭을 다 쓴다(예전 780px 상자에서 잘렸다, 마스터 2026-11-12). 다른 내용은 예전 폭 그대로 */
 .nexus-scene{max-width:none}
@@ -395,7 +397,51 @@ header{height:44px}
  .todo-ai{flex-wrap:nowrap}.todo-ai .todo-ask{flex:1 1 auto}.todo-ai .todo-ask[data-runes]{flex:none}.todo-tip>.muted{display:none}}
 
 /* 메인 맨 아래 AI 비서 칸 (2026-12-03) — 할 일 입력창과 같은 모양 */
-.nexus-scene>.main-dock{width:100%;max-width:720px;padding:10px 0 2px;border-top:0;background:none;position:relative}
+/* AI 얼굴 (2026-12-07) — 누르면 대화 서랍. 눈은 가끔 깜빡인다(움직임 끄기·줄이기면 멈춤) */
+.gone{visibility:hidden;pointer-events:none}
+/* 코어 들어가기 — 워프 (2026-12-07). 화면 가운데로 모이는 빛줄기가 줌인 때 바깥으로, 줌아웃 때 안으로 흐른다 */
+.warp{position:absolute;inset:-25%;z-index:6;pointer-events:none;opacity:0;
+ background:radial-gradient(circle,#dfe9ff40 0,#0000 22%),repeating-conic-gradient(from 0deg,#0000 0 2.6deg,#d6e4ff8c 2.6deg 2.9deg,#0000 2.9deg 6.1deg,#9fb8ff59 6.1deg 6.3deg,#0000 6.3deg 9.4deg);
+ -webkit-mask:radial-gradient(circle,#0000 0 9%,#000 48%);mask:radial-gradient(circle,#0000 0 9%,#000 48%)}
+.core-stage.warp-in .warp{animation:warp-in .9s cubic-bezier(.65,0,.35,1)}
+.core-stage.warp-out .warp{animation:warp-out .75s cubic-bezier(.65,0,.35,1)}
+@keyframes warp-in{0%{opacity:0;scale:.45;rotate:0deg}30%{opacity:.75}100%{opacity:0;scale:2.4;rotate:8deg}}
+@keyframes warp-out{0%{opacity:0;scale:2.4;rotate:8deg}50%{opacity:.75}100%{opacity:0;scale:.45;rotate:0deg}}
+.motion-paused .warp{display:none}
+@media(prefers-reduced-motion:reduce){.warp{display:none}}
+.graph-pick{position:absolute;left:50%;bottom:12px;translate:-50% 0;z-index:5;display:flex;align-items:center;gap:6px;padding:8px 16px;border:1px solid color-mix(in srgb,var(--rune) 55%,transparent);border-radius:999px;background:#0c0f15e6;color:var(--text);font-size:13px;transition:border-color .2s,background .2s}
+@media(max-width:583px){.graph-pick{bottom:58px}}   /* 좁은 창은 [처음 자리]와 겹치지 않게 한 줄 위 */
+.graph-pick svg{width:14px;height:14px}.graph-pick:hover{border-color:var(--rune);background:#141923}
+.graph-pick:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+.core-stage:not([data-focus="core"]) .graph-pick,.core-stage.dragging .graph-pick{display:none}
+.core-stage[data-focus="core"] .hint-galaxy,.core-stage:not([data-focus="core"]) .hint-focus{display:none}
+.hint-focus{display:inline-flex;align-items:center;gap:5px}
+/* 은하(코어만 보일 때)는 코어를 크게, 이름을 또렷하게 — 멀리서도 읽히게 */
+.core-stage[data-focus=""] .hub-node{width:120px;margin:-40px 0 0 -60px;font-size:14px;gap:8px}
+.core-stage[data-focus=""] .hub-orb{width:64px;height:64px}.core-stage[data-focus=""] .hub-orb svg{width:26px;height:26px}
+.core-stage[data-focus=""] .hint-galaxy{font-size:14px;font-weight:650;color:var(--text)}
+.core-stage[data-focus=""] .hub-node .friend-name,.core-stage[data-focus=""] .nexus-hint>span{opacity:1}
+.orbit-trails{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:0}
+.orbit-band{fill:none;stroke:#a2adbc;stroke-width:22;opacity:.045}
+.orbit-line{fill:none;stroke:#a2adbc;stroke-width:1;opacity:.16}
+.orbit-trails line{stroke:rgb(var(--trail));stroke-linecap:round}
+.graph-world>.ai-face{position:absolute;left:0;top:0;z-index:4;margin:-36px 0 0 -36px;width:72px;height:72px}   /* 자리(가운데)는 placeGraph 가 transform 으로 */
+.ai-face{display:grid;place-items:center;width:64px;height:64px;padding:0;border:0;border-radius:50%;background:none;color:var(--green);cursor:pointer;}
+.ai-face svg{width:100%;height:100%;overflow:visible}
+.ai-face .face-ring{fill:var(--surface);stroke:currentColor;stroke-width:2;opacity:.9}
+.ai-face .face-eye{fill:currentColor;transform-box:fill-box;transform-origin:center;animation:face-blink 5s infinite}
+.ai-face .face-mouth{fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round}
+.ai-face .face-ring,.ai-face .face-eye,.ai-face .face-joy,.ai-face .face-mouth{transition:opacity .18s var(--ease),stroke-width .18s var(--ease),d .22s var(--ease),fill .18s}
+.ai-face .face-joy{fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;opacity:0}
+.ai-face:is(:hover,:focus-visible) .face-eye{opacity:0}.ai-face:is(:hover,:focus-visible) .face-joy{opacity:1}
+.ai-face:is(:hover,:focus-visible) .face-mouth{d:path("M21 39q11 11 22 0")}
+.ai-face:is(:hover,:focus-visible) .face-ring{stroke-width:2.6;fill:color-mix(in srgb,var(--green) 10%,var(--surface))}
+.ai-face:focus-visible{outline:2px solid var(--amber);outline-offset:4px}
+@keyframes face-blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
+.motion-paused .ai-face .face-eye{animation:none}
+@media(prefers-reduced-motion:reduce){.ai-face .face-eye{animation:none}.ai-face *{transition:none}}
+.todo-title-input{width:100%;margin:-4px 0;padding:3px 6px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg);color:inherit;font:inherit}
+.todo-title-input:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
 #mainAsk input:focus-visible{outline:0}
 .core-stage.moving,.core-stage.moving *{cursor:grabbing}
 

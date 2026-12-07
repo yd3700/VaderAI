@@ -138,14 +138,15 @@ class ConsoleProvider:
     def is_available(self) -> bool:
         return shutil.which(self._client) is not None
 
-    def chat(self, messages):
-        """글만 주고받는 무상태 대화 — 답은 문자열. tools 인자를 일부러 두지 않는다 (코어 도구 루프 밖)."""
+    def chat(self, messages, search: bool = False):
+        """글만 주고받는 무상태 대화 — 답은 문자열. tools 인자를 일부러 두지 않는다 (코어 도구 루프 밖).
+        search: 웹 검색만 더 연다 — 데스크톱 비서 대화만 (마스터 2026-12-07). 명령·파일 쓰기는 그대로 막는다."""
         if not self.supports("chat"):
             raise OcrProviderUnavailable(f"{self.name()} 는 대화를 하지 않습니다 — 문서 읽기·판단만 합니다.")
         text = _transcript(messages)
         with _taken(self._client, chat=True), tempfile.TemporaryDirectory(prefix="vader-console-chat-") as tmp:
             _still_ok()                    # 기다리는 사이 잠겼거나 허용이 꺼졌으면 여기서 멈춘다 — 아직 아무것도 안 보냈다
-            return self._ask(text, [], Path(tmp), chat=True)
+            return self._ask(text, [], Path(tmp), chat=True, search=search)
 
     # ── 읽기 ──
 
@@ -176,8 +177,8 @@ class ConsoleProvider:
 
     # ── 부르기 ──
 
-    def _ask(self, text: str, images: list[Path], work: Path, chat: bool = False) -> object:
-        """chat 이면 도구 없이 글 하나를 돌려준다. 아니면 답에서 JSON 을 꺼낸다."""
+    def _ask(self, text: str, images: list[Path], work: Path, chat: bool = False, search: bool = False) -> object:
+        """chat 이면 도구 없이(search 면 웹 검색만) 글 하나를 돌려준다. 아니면 답에서 JSON 을 꺼낸다."""
         exe = shutil.which(self._client)
         if not exe:
             raise OcrProviderUnavailable(f"{self._client} 가 이 PC 에 설치되어 있지 않습니다.")
@@ -186,7 +187,8 @@ class ConsoleProvider:
             names = ", ".join(p.name for p in images)
             if images:
                 text = f"이 폴더의 그림 파일 {names} 을 Read 로 차례대로 읽고 답하라.\n\n{text}"
-            tools = ["--tools", ""] if chat else ["--tools", "Read", "--allowedTools", "Read"]
+            tools = (["--tools", "WebSearch", "--allowedTools", "WebSearch"] if search else ["--tools", ""]) if chat \
+                else ["--tools", "Read", "--allowedTools", "Read"]
             # stream-json — 마지막 result 줄이 예전 봉투와 같고, 같이 오는 rate_limit_event 로 구독 사용량을 안다 (2026-11-27 실측)
             args = [exe, "-p", "--output-format", "stream-json", "--verbose", *tools, "--restricted",
                     "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk"] \
@@ -208,7 +210,7 @@ class ConsoleProvider:
         last.unlink()
         args = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules",
                 "-s", "read-only", "-c", 'approval_policy="never"', "-o", str(last)] \
-            + (["-c", "features.shell_tool=false", "-c", 'web_search="disabled"'] if chat else []) \
+            + (["-c", "features.shell_tool=false", "-c", f'web_search="{"live" if search else "disabled"}"'] if chat else []) \
             + (["-m", model] if model else []) + [arg for p in images for arg in ("-i", str(p))]
         _run(args, text, work, CHAT_TIMEOUT_SECONDS if chat else CALL_TIMEOUT_SECONDS)
         try:
